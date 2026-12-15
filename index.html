@@ -2,90 +2,235 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>灵宠旅舍 — 施工中</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #0f172a;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-    }
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-    body {
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      background: radial-gradient(circle at top, #1e293b 0%, var(--bg) 70%);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      line-height: 1.6;
-    }
-    .card {
-      width: 100%;
-      max-width: 520px;
-      padding: 32px 28px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
-      text-align: center;
-    }
-    .badge {
-      display: inline-block;
-      margin-bottom: 14px;
-      padding: 4px 12px;
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.06em;
-      color: var(--accent);
-      background: rgba(56, 189, 248, 0.12);
-      border: 1px solid rgba(56, 189, 248, 0.3);
-      border-radius: 999px;
-    }
-    h1 {
-      font-size: 28px;
-      margin-bottom: 12px;
-    }
-    .desc {
-      color: #cbd5e1;
-      font-size: 15px;
-      margin-bottom: 20px;
-    }
-    .notice {
-      padding: 14px 16px;
-      background: rgba(15, 23, 42, 0.65);
-      border: 1px dashed var(--border);
-      border-radius: 10px;
-      color: var(--muted);
-      font-size: 13px;
-      text-align: left;
-    }
-    .meta {
-      margin-top: 20px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>灵宠旅舍 · Familiar Inn</title>
+  <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
-  <main class="card">
-    <span class="badge">P0 准备中</span>
-    <h1>灵宠旅舍 施工中</h1>
-    <p class="desc">拖动灵宠匹配旅客的行程与喜好，连续配对升级旅舍，耐心耗尽导致三位旅客离店即失败。</p>
-    <div class="notice">
-      当前页面为项目初始化占位页，用于验证仓库与 GitHub Pages 部署链路；后续将在 <strong>P0 可玩骨架</strong> 阶段被真实游戏页面与入口逻辑替换。
-    </div>
-    <p class="meta">项目 ID：familiar-inn · 技术栈：HTML5 / Canvas / 待定 · 初始化日期：2026-12-15</p>
-  </main>
+  <div class="app-shell" data-version="0.2.0">
+    <!-- Top HUD -->
+    <header class="hud-bar" id="hud-bar">
+      <div class="hud-row">
+        <div class="hud-brand">
+          <span class="hud-stage-pill" id="hud-stage">第 1 关 · 微光驿站</span>
+        </div>
+        <div class="hud-scores">
+          <div class="hud-metric">
+            <span class="label">得分</span>
+            <span class="value" id="hud-score">0</span>
+          </div>
+          <div class="hud-metric best">
+            <span class="label">最高</span>
+            <span class="value" id="hud-best">0</span>
+          </div>
+        </div>
+        <div class="hud-actions">
+          <button class="icon-btn" id="btn-guide" type="button" title="玩法说明" aria-label="玩法说明">
+            <img src="assets/ui/icons/question.png" alt="说明">
+          </button>
+          <button class="icon-btn" id="btn-mute" type="button" title="静音切换" aria-label="静音切换">
+            <img id="icon-mute" src="assets/ui/icons/audioOn.png" alt="音效">
+          </button>
+          <button class="icon-btn" id="btn-pause" type="button" title="暂停营业" aria-label="暂停营业">
+            <img src="assets/ui/icons/pause.png" alt="暂停">
+          </button>
+        </div>
+      </div>
+
+      <div class="hud-row">
+        <div class="hud-progress-wrap">
+          <span class="hud-progress-text" id="hud-progress-text">接待 0/6</span>
+          <div class="hud-progress-track">
+            <div class="hud-progress-fill" id="hud-progress-fill"></div>
+          </div>
+        </div>
+        <span class="hud-combo-pill" id="hud-combo">连击 x0</span>
+        <div class="hud-strikes" id="hud-strikes" title="耐心耗尽离店数（满3位失败）">
+          <span class="strike-label">离店</span>
+          <span class="strike-dot" data-strike="0"></span>
+          <span class="strike-dot" data-strike="1"></span>
+          <span class="strike-dot" data-strike="2"></span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Game Canvas -->
+    <main class="stage-wrap">
+      <canvas id="game-canvas" aria-label="灵宠旅舍游戏画布"></canvas>
+
+      <!-- Title / Start Overlay -->
+      <section class="overlay" id="overlay-title" aria-label="开始界面">
+        <div class="fantasy-panel">
+          <div class="title-crest">
+            <img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0108.png" alt="苔藓史莱姆">
+            <img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0084.png" alt="星袍法师">
+            <img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0110.png" alt="赤焰小蟹">
+          </div>
+          <h1 class="panel-title">灵宠旅舍</h1>
+          <p class="panel-subtitle">拖动灵宠匹配旅客的<strong>行程</strong>与<strong>喜好</strong>，连续完美配对升级旅舍；3 位旅客耐心耗尽离店即营业失败。</p>
+
+          <img class="panel-divider" src="assets/ui/fantasy-borders/divider-fade-000.png" alt="">
+
+          <div class="record-strip">
+            <span class="record-chip">
+              <img src="assets/ui/icons/trophy.png" alt="">
+              最高分 <strong id="title-best-score">0</strong>
+            </span>
+            <span class="record-chip">
+              <img src="assets/ui/icons/star.png" alt="">
+              最高连击 <strong id="title-best-combo">0</strong>
+            </span>
+          </div>
+
+          <div class="stage-grid" id="stage-selector" role="radiogroup" aria-label="选择关卡"></div>
+
+          <div class="btn-stack">
+            <button class="btn btn-primary" id="btn-start-game" type="button">
+              <img src="assets/ui/icons/forward.png" alt="">
+              开始营业
+            </button>
+            <div class="btn-row">
+              <button class="btn btn-secondary" id="btn-title-guide" type="button">
+                <img src="assets/ui/icons/question.png" alt="">
+                玩法说明
+              </button>
+              <button class="btn btn-secondary" id="btn-title-mute" type="button">
+                <img id="icon-title-mute" src="assets/ui/icons/audioOn.png" alt="">
+                <span id="text-title-mute">音效开</span>
+              </button>
+            </div>
+          </div>
+
+          <p class="version-foot">familiar-inn · v0.2.0 · 离线可玩</p>
+        </div>
+      </section>
+
+      <!-- 15-Second Visual Guide Overlay -->
+      <section class="overlay hidden" id="overlay-guide" aria-label="玩法引导">
+        <div class="fantasy-panel">
+          <h2 class="panel-title">15 秒营业指南</h2>
+          <p class="panel-subtitle">看懂行程与喜好，快速为每位旅人牵线心仪灵宠！</p>
+
+          <div class="guide-steps">
+            <div class="guide-step">
+              <div class="guide-icons">
+                <img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0106.png" alt="护卫">
+                <img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0115.png" alt="暖饮">
+              </div>
+              <div class="guide-copy">
+                <h3>1. 看清旅客的双项需求</h3>
+                <p>气泡左侧是<strong>行程</strong>（护卫/采药/探窟/远航），右侧是<strong>喜好</strong>（暖饮/草露/冰酿/秘茶）。</p>
+              </div>
+            </div>
+
+            <div class="guide-step">
+              <div class="guide-icons">
+                <img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0120.png" alt="夜翼小蝠">
+                <img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0091.png" alt="宝箱">
+              </div>
+              <div class="guide-copy">
+                <h3>2. 拖动灵宠配对，连击升旅舍</h3>
+                <p>从灵宠窝<strong>拖动</strong>（或点选）匹配灵宠给旅客。双项全中触发<strong>完美连击</strong>，快速升级旅舍赢取倍率！</p>
+              </div>
+            </div>
+
+            <div class="guide-step">
+              <div class="guide-icons">
+                <img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0099.png" alt="挑剔贵族">
+                <img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0121.png" alt="雪雾幽灵">
+              </div>
+              <div class="guide-copy">
+                <h3>3. 守住耐心，活用摇铃换宠</h3>
+                <p>耐心条见底会离店，<strong>累计 3 位离店即失败</strong>。高关会出现<strong>急躁旅人</strong>与只认全中的<strong>挑剔贵族</strong>。</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="btn-stack">
+            <button class="btn btn-primary" id="btn-guide-close" type="button">
+              <img src="assets/ui/icons/checkmark.png" alt="">
+              明白了，开始配对
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pause Overlay -->
+      <section class="overlay hidden" id="overlay-pause" aria-label="暂停界面">
+        <div class="fantasy-panel">
+          <h2 class="panel-title">旅舍暂停营业</h2>
+          <p class="panel-subtitle" id="pause-reason">旅客耐心已冻结，随时可恢复营业。</p>
+          <img class="panel-divider" src="assets/ui/fantasy-borders/divider-fade-000.png" alt="">
+
+          <div class="btn-stack">
+            <button class="btn btn-primary" id="btn-resume" type="button">
+              <img src="assets/ui/icons/forward.png" alt="">
+              继续营业
+            </button>
+            <div class="btn-row">
+              <button class="btn btn-secondary" id="btn-pause-restart" type="button">
+                <img src="assets/ui/icons/return.png" alt="">
+                重开本关
+              </button>
+              <button class="btn btn-secondary" id="btn-pause-home" type="button">
+                <img src="assets/ui/icons/home.png" alt="">
+                返回标题
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Result Overlay (Stage Clear / Victory / Game Over) -->
+      <section class="overlay hidden" id="overlay-result" aria-label="结算界面">
+        <div class="fantasy-panel">
+          <div>
+            <span class="result-badge win" id="result-badge">通关成功</span>
+            <span class="result-badge record hidden" id="result-record-badge">新纪录!</span>
+          </div>
+          <h2 class="panel-title" id="result-title">微光驿站 · 圆满打烊</h2>
+          <p class="panel-subtitle" id="result-desc">旅客们带着心仪灵宠踏上旅途！</p>
+
+          <div class="stats-grid">
+            <div class="stat-box accent">
+              <div class="k">本局得分</div>
+              <div class="v" id="stat-score">0</div>
+            </div>
+            <div class="stat-box">
+              <div class="k">历史最高</div>
+              <div class="v" id="stat-best">0</div>
+            </div>
+            <div class="stat-box">
+              <div class="k">完美配对 / 连击</div>
+              <div class="v" id="stat-perfect">0 / x0</div>
+            </div>
+            <div class="stat-box">
+              <div class="k">旅舍等级</div>
+              <div class="v" id="stat-inn">Lv.1</div>
+            </div>
+          </div>
+
+          <div class="btn-stack">
+            <button class="btn btn-primary" id="btn-result-primary" type="button">
+              <img src="assets/ui/icons/fastForward.png" alt="">
+              <span id="btn-result-primary-text">前往下一关</span>
+            </button>
+            <div class="btn-row">
+              <button class="btn btn-secondary" id="btn-result-retry" type="button">
+                <img src="assets/ui/icons/return.png" alt="">
+                重新开店
+              </button>
+              <button class="btn btn-secondary" id="btn-result-home" type="button">
+                <img src="assets/ui/icons/home.png" alt="">
+                返回标题
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
 </body>
 </html>
