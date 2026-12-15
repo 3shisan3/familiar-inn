@@ -1,13 +1,15 @@
 {
   "id": "familiar-inn",
   "name": "灵宠旅舍",
-  "phase": "P0",
-  "milestone": "项目初始化",
+  "phase": "P2",
+  "milestone": "完成 P0 #1–5 可玩骨架与 P1 #1–5 完整循环（v0.2.0，已验证游戏提交 37e1b70，Pages 200 生效）",
   "repo": "https://github.com/3shisan3/familiar-inn",
   "url": "https://3shisan3.github.io/familiar-inn/",
-  "deploy_status": "live",
-  "next_step": "P0 可玩骨架",
+  "deploy_status": "ok",
+  "next_step": "P2 #1 触屏全量交互：在 390×844 竖屏与 844×390 横屏下验证并打磨完整对局布局",
   "blocked": false,
   "blocked_reason": "",
-  "updated_at": "2026-12-15T12:41:39+08:00"
+  "updated_at": "2026-12-15T21:55:00+08:00",
+  "version": "0.2.0",
+  "verified_commit": "37e1b70"
 }
