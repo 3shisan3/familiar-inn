@@ -6,6 +6,7 @@ const DEFAULT_SAVE = {
   highestStageCleared: 0,
   muted: false,
   tutorialSeen: false,
+  hintsDismissed: false,
 };
 
 export function loadSave() {
@@ -21,6 +22,7 @@ export function loadSave() {
         : 0,
       muted: Boolean(parsed.muted),
       tutorialSeen: Boolean(parsed.tutorialSeen),
+      hintsDismissed: Boolean(parsed.hintsDismissed),
     };
   } catch {
     return { ...DEFAULT_SAVE };

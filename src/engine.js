@@ -33,7 +33,17 @@ function roundRectPath(ctx, x, y, w, h, r) {
 }
 
 export class FamiliarInnEngine {
-  constructor({ canvas, atlas, audio, onHudChange, onStateChange, onStatsCommit }) {
+  constructor({
+    canvas,
+    atlas,
+    audio,
+    onHudChange,
+    onStateChange,
+    onStatsCommit,
+    onFeedback,
+    onDismissHints,
+    hintsDismissed = false,
+  }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.atlas = atlas;
@@ -41,6 +51,8 @@ export class FamiliarInnEngine {
     this.onHudChange = onHudChange;
     this.onStateChange = onStateChange;
     this.onStatsCommit = onStatsCommit;
+    this.onFeedback = onFeedback;
+    this.onDismissHints = onDismissHints;
 
     this.width = 390;
     this.height = 680;
@@ -48,6 +60,8 @@ export class FamiliarInnEngine {
 
     this.state = 'title'; // 'title' | 'playing' | 'paused' | 'stage_clear' | 'game_over' | 'victory'
     this.stageIndex = 0;
+    this.hintsDismissed = Boolean(hintsDismissed);
+    this._seenTraits = new Set();
 
     // Run metrics
     this.score = 0;
@@ -67,6 +81,8 @@ export class FamiliarInnEngine {
     this.travelers = []; // array length = stage.seats, elements null or Traveler
     this.familiars = []; // array length = stage.dockSize
     this.particles = [];
+    this.rings = [];
+    this.checkoutGhosts = [];
     this.popups = [];
     this.banners = [];
 
@@ -77,7 +93,22 @@ export class FamiliarInnEngine {
     this.shakeTime = 0;
     this.shakeAmp = 0;
     this.doorGlow = 0;
+    this.damageFlash = 0;
+    this.celebrateFlash = 0;
+    this.transitionAlpha = 0;
     this.nextUid = 1;
+
+    // Offscreen static tavern cache (P2 performance budget)
+    this._bgCanvas = document.createElement('canvas');
+    this._bgCtx = this._bgCanvas.getContext('2d');
+    this._bgKey = '';
+
+    // Lightweight frame-time telemetry
+    this._perfFrames = new Float32Array(120);
+    this._perfIdx = 0;
+    this._perfCount = 0;
+    this._perfLongFrames = 0;
+    this._perfMaxMs = 0;
 
     // Interaction state
     this.pointer = {
@@ -96,6 +127,7 @@ export class FamiliarInnEngine {
 
     // Cached layout boxes
     this.layout = {
+      isLandscape: false,
       wallH: 54,
       hallTop: 54,
       hallBottom: 460,
@@ -103,6 +135,7 @@ export class FamiliarInnEngine {
       seatRects: [],
       dockRects: [],
       bellRect: { x: 0, y: 0, w: 0, h: 0 },
+      hintCloseRect: null,
     };
 
     this._rafId = 0;
@@ -139,37 +172,60 @@ export class FamiliarInnEngine {
 
   resize() {
     const rect = this.canvas.parentElement.getBoundingClientRect();
-    this.width = Math.max(300, Math.floor(rect.width));
-    this.height = Math.max(420, Math.floor(rect.height));
+    const nextW = Math.max(300, Math.floor(rect.width));
+    const nextH = Math.max(240, Math.floor(rect.height));
+    const majorShift = Math.abs(nextW - this.width) > 40 || Math.abs(nextH - this.height) > 40;
+    this.width = nextW;
+    this.height = nextH;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
+    if (majorShift && this.pointer.active) {
+      this._clearInteraction();
+    }
+    this._bgKey = '';
     this._computeLayout();
   }
 
   _computeLayout() {
     const w = this.width;
     const h = this.height;
+    const isLandscape = w >= 560 && h <= 460;
     const compact = w < 440;
-    const wallH = compact ? 48 : 56;
-    const dockH = clamp(Math.round(h * 0.29), 156, 206);
+    const wallH = isLandscape ? 26 : compact ? 48 : 56;
+    const dockH = isLandscape
+      ? clamp(Math.round(h * 0.37), 116, 132)
+      : clamp(Math.round(h * 0.29), 156, 206);
     const dockTop = h - dockH;
     const hallTop = wallH;
-    const hallH = Math.max(200, dockTop - hallTop);
+    const hallH = Math.max(120, dockTop - hallTop);
 
     const stage = this.getStage();
     const seats = stage.seats;
-    const padX = compact ? 10 : Math.min(28, Math.round(w * 0.04));
-    const padY = compact ? 10 : 14;
-    const gapX = compact ? 8 : 14;
-    const gapY = compact ? 10 : 14;
-    const maxHallW = Math.min(w - padX * 2, 760);
+    const padX = isLandscape ? 12 : compact ? 10 : Math.min(28, Math.round(w * 0.04));
+    const padY = isLandscape ? 8 : compact ? 10 : 14;
+    const gapX = isLandscape ? 10 : compact ? 8 : 14;
+    const gapY = isLandscape ? 8 : compact ? 10 : 14;
+    const maxHallW = Math.min(w - padX * 2, isLandscape ? 820 : 760);
     const hallLeft = Math.round((w - maxHallW) / 2);
 
     const seatRects = [];
-    if (seats === 2) {
+    if (isLandscape) {
+      // Single horizontal row for 2, 3, or 4 booths in landscape (e.g. 844x390)
+      const cardW = Math.floor((maxHallW - gapX * (seats - 1)) / seats);
+      const cardH = Math.min(188, Math.max(112, hallH - padY * 2));
+      const cy = hallTop + Math.round((hallH - cardH) / 2);
+      for (let i = 0; i < seats; i++) {
+        seatRects.push({
+          x: hallLeft + i * (cardW + gapX),
+          y: cy,
+          w: cardW,
+          h: cardH,
+        });
+      }
+    } else if (seats === 2) {
       const cardW = Math.floor((maxHallW - gapX) / 2);
       const cardH = Math.min(220, Math.max(150, hallH - padY * 2));
       const cy = hallTop + Math.round((hallH - cardH) / 2);
@@ -205,7 +261,7 @@ export class FamiliarInnEngine {
         });
       }
     } else {
-      // 4 seats: 2x2 grid
+      // 4 seats: 2x2 grid in portrait/desktop
       const cardW = Math.floor((maxHallW - gapX) / 2);
       const cardH = Math.floor((hallH - padY * 2 - gapY) / 2);
       const topY = hallTop + padY;
@@ -222,24 +278,24 @@ export class FamiliarInnEngine {
     }
 
     // Dock header + familiar cards
-    const headerH = 34;
-    const dockPadX = compact ? 8 : Math.min(24, Math.round(w * 0.04));
-    const maxDockW = Math.min(w - dockPadX * 2, 760);
+    const headerH = isLandscape ? 26 : 34;
+    const dockPadX = isLandscape ? 12 : compact ? 8 : Math.min(24, Math.round(w * 0.04));
+    const maxDockW = Math.min(w - dockPadX * 2, isLandscape ? 820 : 760);
     const dockLeft = Math.round((w - maxDockW) / 2);
-    const bellW = compact ? 92 : 112;
-    const bellH = 26;
+    const bellW = isLandscape ? 104 : compact ? 92 : 112;
+    const bellH = isLandscape ? 22 : 26;
     const bellRect = {
       x: dockLeft + maxDockW - bellW,
-      y: dockTop + 5,
+      y: dockTop + (isLandscape ? 3 : 5),
       w: bellW,
       h: bellH,
     };
 
     const dockCount = stage.dockSize;
-    const cardGap = compact ? 6 : 10;
+    const cardGap = isLandscape ? 8 : compact ? 6 : 10;
     const famW = Math.floor((maxDockW - cardGap * (dockCount - 1)) / dockCount);
-    const famTop = dockTop + headerH + 6;
-    const famH = Math.max(106, h - famTop - 10);
+    const famTop = dockTop + headerH + (isLandscape ? 3 : 6);
+    const famH = Math.max(76, h - famTop - (isLandscape ? 7 : 10));
     const dockRects = [];
     for (let i = 0; i < dockCount; i++) {
       dockRects.push({
@@ -251,6 +307,7 @@ export class FamiliarInnEngine {
     }
 
     this.layout = {
+      isLandscape,
       wallH,
       hallTop,
       hallBottom: dockTop,
@@ -260,6 +317,7 @@ export class FamiliarInnEngine {
       seatRects,
       dockRects,
       bellRect,
+      hintCloseRect: null,
     };
   }
 
@@ -300,9 +358,15 @@ export class FamiliarInnEngine {
     this.spawnTimer = 0.25;
     this.shakeTime = 0;
     this.doorGlow = 0;
+    this.damageFlash = 0;
+    this.celebrateFlash = 0;
+    this.transitionAlpha = 0.85;
     this.particles = [];
+    this.rings = [];
+    this.checkoutGhosts = [];
     this.popups = [];
     this.banners = [];
+    this._bgKey = '';
     this._clearInteraction();
 
     this.travelers = new Array(stage.seats).fill(null);
@@ -320,7 +384,64 @@ export class FamiliarInnEngine {
       this.familiars[i] = this._createFamiliar(i === 0);
     }
     this._ensureFairMatch();
+    this._addBanner(`第 ${stage.id} 关 · ${stage.name}`, stage.subtitle, stage.ambientAccent, 1.45);
     this._emitHud(true);
+  }
+
+  dismissHints() {
+    if (this.hintsDismissed) return;
+    this.hintsDismissed = true;
+    this.layout.hintCloseRect = null;
+    this.audio.play('click', { volume: 0.55 });
+    if (this.onDismissHints) {
+      this.onDismissHints();
+    }
+  }
+
+  selectFamiliarByKey(index) {
+    if (this.state !== 'playing') return false;
+    if (index < 0 || index >= this.familiars.length || !this.familiars[index]) return false;
+    if (this.pointer.active) this._clearInteraction();
+    this.selectedFamiliarIndex = this.selectedFamiliarIndex === index ? -1 : index;
+    this.audio.play('pickup', { volume: 0.55 });
+    return true;
+  }
+
+  confirmSelectedToBestSeat() {
+    if (this.state !== 'playing' || this.selectedFamiliarIndex < 0) return false;
+    const fam = this.familiars[this.selectedFamiliarIndex];
+    if (!fam) return false;
+    let bestSeat = -1;
+    let bestScore = -1;
+    for (let s = 0; s < this.travelers.length; s++) {
+      const g = this.travelers[s];
+      if (!g) continue;
+      const m = this._evaluateMatch(fam, g);
+      if (m.valid) {
+        const urgency = 1 - g.patience / g.maxPatience;
+        const rank = m.matchCount * 10 + urgency;
+        if (rank > bestScore) {
+          bestScore = rank;
+          bestSeat = s;
+        }
+      }
+    }
+    if (bestSeat === -1) return false;
+    const famIdx = this.selectedFamiliarIndex;
+    this.selectedFamiliarIndex = -1;
+    this.audio.play('drop', { volume: 0.5 });
+    this._attemptMatch(famIdx, bestSeat);
+    return true;
+  }
+
+  _evaluateMatch(fam, guest) {
+    if (!fam || !guest) return { matchCount: 0, valid: false, pickyReject: false };
+    const matchItin = fam.itinerary.id === guest.itinerary.id;
+    const matchPref = fam.preference.id === guest.preference.id;
+    const matchCount = (matchItin ? 1 : 0) + (matchPref ? 1 : 0);
+    const pickyReject = guest.trait === 'picky' && matchCount === 1;
+    const valid = matchCount === 2 || (matchCount === 1 && !pickyReject);
+    return { matchItin, matchPref, matchCount, valid, pickyReject };
   }
 
   pause(auto = false) {
@@ -338,8 +459,13 @@ export class FamiliarInnEngine {
   returnToTitle() {
     this._clearInteraction();
     this.particles = [];
+    this.rings = [];
+    this.checkoutGhosts = [];
     this.popups = [];
     this.banners = [];
+    this.damageFlash = 0;
+    this.celebrateFlash = 0;
+    this.transitionAlpha = 0;
     this._setState('title');
   }
 
@@ -427,6 +553,14 @@ export class FamiliarInnEngine {
     if (!initial) {
       this.doorGlow = 1.0;
       this.audio.play('arrive', { volume: 0.52 });
+      if (trait !== 'normal' && !this._seenTraits.has(trait)) {
+        this._seenTraits.add(trait);
+        if (trait === 'hasty') {
+          this._addBanner('急躁旅人光临！', '耐心掉得更快，优先接待可得 1.5× 赏金', '#fb923c');
+        } else if (trait === 'picky') {
+          this._addBanner('挑剔贵族驾到！', '仅接受行程+喜好双项全中，达成获 1.6× 赏金', '#c084fc');
+        }
+      }
     }
   }
 
@@ -505,11 +639,14 @@ export class FamiliarInnEngine {
     if (guest.trait === 'picky' && matchCount === 1) {
       guest.shakeTimer = 0.45;
       guest.patience = Math.max(0.5, guest.patience - guest.maxPatience * 0.12);
-      this.shakeTime = 0.2;
-      this.shakeAmp = 4;
+      this.shakeTime = 0.22;
+      this.shakeAmp = 4.5;
+      this.damageFlash = Math.max(this.damageFlash, 0.42);
       this.audio.play('mismatch', { volume: 0.7 });
       this._addPopup(cx, cy, '挑剔贵族需双项全中!', '#f87171');
       this._spawnBurst(cx, cy, '#f87171', 8);
+      this._spawnRing(cx, cy, '#f87171', 46);
+      if (this.onFeedback) this.onFeedback({ type: 'hit' });
       this._emitHud(true);
       return;
     }
@@ -518,11 +655,14 @@ export class FamiliarInnEngine {
       guest.shakeTimer = 0.45;
       guest.patience = Math.max(0.4, guest.patience - guest.maxPatience * 0.18);
       this.combo = 0;
-      this.shakeTime = 0.24;
-      this.shakeAmp = 5;
+      this.shakeTime = 0.25;
+      this.shakeAmp = 5.5;
+      this.damageFlash = Math.max(this.damageFlash, 0.48);
       this.audio.play('mismatch', { volume: 0.72 });
       this._addPopup(cx, cy, '行程与喜好不符!', '#f87171');
       this._spawnBurst(cx, cy, '#ef4444', 10);
+      this._spawnRing(cx, cy, '#ef4444', 52);
+      if (this.onFeedback) this.onFeedback({ type: 'hit' });
       this._emitHud(true);
       return;
     }
@@ -539,6 +679,7 @@ export class FamiliarInnEngine {
       const gained = Math.round(150 * comboMult * tier.scoreMult * traitBonus);
       this.score += gained;
       this.stageScore += gained;
+      this.celebrateFlash = Math.max(this.celebrateFlash, 0.42);
       this._gainInnExp(2);
 
       // Lv.3+ Inn Perk: soothe other waiting guests slightly on perfect match
@@ -562,8 +703,11 @@ export class FamiliarInnEngine {
         `+${gained} 完美配对${this.combo >= 2 ? ` x${this.combo}` : ''}!`,
         '#fde047',
       );
-      this._spawnBurst(cx, cy, '#facc15', 20);
-      this._spawnBurst(cx, cy, '#fef08a', 10);
+      this._spawnBurst(cx, cy, '#facc15', 18);
+      this._spawnBurst(cx, cy, '#fef08a', 8);
+      this._spawnRing(cx, cy, '#fde047', 68);
+      this._spawnCheckoutGhost(cx, cy, guest.role.tile, fam.species.tile, true);
+      if (this.onFeedback) this.onFeedback({ type: 'perfect', combo: this.combo, gained });
     } else {
       // Partial Match (1 of 2)
       const keepCombo = this.innLevel >= 4;
@@ -576,6 +720,9 @@ export class FamiliarInnEngine {
       const matchedLabel = matchItin ? `行程·${fam.itinerary.name}` : `喜好·${fam.preference.name}`;
       this._addPopup(cx, cy - 6, `+${gained} 命中${matchedLabel}`, '#6ee7b7');
       this._spawnBurst(cx, cy, '#34d399', 12);
+      this._spawnRing(cx, cy, '#4ade80', 54);
+      this._spawnCheckoutGhost(cx, cy, guest.role.tile, fam.species.tile, false);
+      if (this.onFeedback) this.onFeedback({ type: 'score', combo: this.combo, gained });
     }
 
     // Complete guest checkout & replace familiar
@@ -616,11 +763,15 @@ export class FamiliarInnEngine {
       const next = INN_LEVELS[this.innLevel];
       if (this.innExp >= next.needExp) {
         this.innLevel = next.level;
+        this._bgKey = '';
+        this.celebrateFlash = Math.max(this.celebrateFlash, 0.65);
         this.audio.play('levelup', { volume: 0.85 });
         this.audio.play('latch', { volume: 0.6 });
         this._addBanner(`旅舍升级！Lv.${next.level} ${next.name}`, next.perkText, '#fde047');
-        this._spawnBurst(this.width * 0.25, this.layout.wallH, '#f5b942', 16);
-        this._spawnBurst(this.width * 0.75, this.layout.wallH, '#f5b942', 16);
+        this._spawnBurst(this.width * 0.25, this.layout.wallH, '#f5b942', 14);
+        this._spawnBurst(this.width * 0.75, this.layout.wallH, '#f5b942', 14);
+        this._spawnRing(this.width * 0.5, this.layout.wallH + 30, '#fde047', 96);
+        if (this.onFeedback) this.onFeedback({ type: 'levelup', level: next.level });
       } else {
         break;
       }
@@ -662,13 +813,16 @@ export class FamiliarInnEngine {
     this.travelers[seatIndex] = null;
     this.departures += 1;
     this.combo = 0;
-    this.shakeTime = 0.35;
-    this.shakeAmp = 7;
+    this.shakeTime = 0.36;
+    this.shakeAmp = 7.5;
+    this.damageFlash = Math.max(this.damageFlash, 0.72);
 
     this.audio.play('leave', { volume: 0.78 });
     this.audio.play('warn', { volume: 0.65 });
     this._addPopup(cx, cy, `耐心耗尽离店 (${this.departures}/${MAX_DEPARTURES})`, '#f87171');
     this._spawnBurst(cx, cy, '#ef4444', 16);
+    this._spawnRing(cx, cy, '#ef4444', 64);
+    if (this.onFeedback) this.onFeedback({ type: 'departure', departures: this.departures });
 
     if (this.departures >= MAX_DEPARTURES) {
       this._clearInteraction();
@@ -694,12 +848,24 @@ export class FamiliarInnEngine {
     this.popups.push({ x, y, text, color, life: 1.15, maxLife: 1.15 });
   }
 
-  _addBanner(title, sub, color) {
-    this.banners.push({ title, sub, color, life: 2.3, maxLife: 2.3 });
+  _addBanner(title, sub, color, duration = 2.0) {
+    this.banners.push({ title, sub, color, life: duration, maxLife: duration });
+  }
+
+  _spawnRing(x, y, color, maxRadius = 60) {
+    if (this.rings.length >= 16) this.rings.shift();
+    this.rings.push({ x, y, color, radius: 10, maxRadius, life: 0.42, maxLife: 0.42 });
+  }
+
+  _spawnCheckoutGhost(x, y, roleTile, famTile, perfect) {
+    if (this.checkoutGhosts.length >= 8) this.checkoutGhosts.shift();
+    this.checkoutGhosts.push({ x, y, roleTile, famTile, perfect, life: 0.52, maxLife: 0.52 });
   }
 
   _spawnBurst(x, y, color, count = 12) {
+    const maxParticles = 140;
     for (let i = 0; i < count; i++) {
+      if (this.particles.length >= maxParticles) this.particles.shift();
       const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
       const spd = 48 + Math.random() * 115;
       this.particles.push({
@@ -716,9 +882,18 @@ export class FamiliarInnEngine {
   }
 
   _loop(ts) {
-    const dt = Math.min((ts - this._lastTs) / 1000, 0.05);
+    const rawMs = ts - this._lastTs;
+    const dt = clamp(rawMs / 1000, 0, 0.05);
     this._lastTs = ts;
     this.time += dt;
+
+    if (this.state === 'playing' && rawMs > 0 && rawMs < 500) {
+      this._perfFrames[this._perfIdx] = rawMs;
+      this._perfIdx = (this._perfIdx + 1) % this._perfFrames.length;
+      if (this._perfCount < this._perfFrames.length) this._perfCount += 1;
+      if (rawMs > this._perfMaxMs) this._perfMaxMs = rawMs;
+      if (rawMs > 50) this._perfLongFrames += 1;
+    }
 
     this._update(dt);
     this._render();
@@ -726,10 +901,54 @@ export class FamiliarInnEngine {
     this._rafId = requestAnimationFrame(this._boundLoop);
   }
 
+  getPerfMetrics() {
+    if (this._perfCount === 0) {
+      return { sampleCount: 0, avgFps: 0, p95FrameMs: 0, maxFrameMs: 0, longFrames: 0 };
+    }
+    const vals = [];
+    let sum = 0;
+    for (let i = 0; i < this._perfCount; i++) {
+      const v = this._perfFrames[i];
+      vals.push(v);
+      sum += v;
+    }
+    vals.sort((a, b) => a - b);
+    const avgMs = sum / vals.length;
+    const p95 = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.95))];
+    return {
+      sampleCount: vals.length,
+      avgFps: Math.round((1000 / Math.max(1, avgMs)) * 10) / 10,
+      p95FrameMs: Math.round(p95 * 10) / 10,
+      maxFrameMs: Math.round(this._perfMaxMs * 10) / 10,
+      longFrames: this._perfLongFrames,
+    };
+  }
+
   _update(dt) {
     // Update visual effects even on non-playing overlays so transitions stay lively
     if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - dt);
     if (this.doorGlow > 0) this.doorGlow = Math.max(0, this.doorGlow - dt * 1.4);
+    if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 1.9);
+    if (this.celebrateFlash > 0) this.celebrateFlash = Math.max(0, this.celebrateFlash - dt * 1.8);
+    if (this.transitionAlpha > 0) this.transitionAlpha = Math.max(0, this.transitionAlpha - dt * 2.6);
+
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.life -= dt;
+      if (r.life <= 0) {
+        this.rings.splice(i, 1);
+      } else {
+        const t = 1 - r.life / r.maxLife;
+        r.radius = 10 + (r.maxRadius - 10) * (1 - Math.pow(1 - t, 3));
+      }
+    }
+
+    for (let i = this.checkoutGhosts.length - 1; i >= 0; i--) {
+      const g = this.checkoutGhosts[i];
+      g.life -= dt;
+      g.y -= 42 * dt;
+      if (g.life <= 0) this.checkoutGhosts.splice(i, 1);
+    }
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -872,6 +1091,12 @@ export class FamiliarInnEngine {
           : null,
       ),
       bellRect: this.layout.bellRect,
+      hintCloseRect: this.layout.hintCloseRect,
+      hintsDismissed: this.hintsDismissed,
+      isLandscape: this.layout.isLandscape,
+      selectedFamiliarIndex: this.selectedFamiliarIndex,
+      pointerActive: this.pointer.active,
+      canvasSize: { w: this.width, h: this.height },
     };
   }
 
@@ -906,15 +1131,32 @@ export class FamiliarInnEngine {
     return -1;
   }
 
+  _getTouchLift() {
+    return this.pointer.isTouch ? (this.layout.isLandscape ? 14 : 24) : 0;
+  }
+
   _bindInput() {
+    this.canvas.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+    });
+
     this.canvas.addEventListener('pointerdown', (ev) => {
       if (this.state !== 'playing') return;
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      // Ignore secondary pointer while a drag gesture is already active
+      if (this.pointer.active && ev.pointerId !== this.pointer.id) return;
       ev.preventDefault();
       this.audio.unlock();
       const pt = this._getCanvasPoint(ev);
 
+      // Check in-game hint dismiss button
+      if (this.layout.hintCloseRect && this._hitTestRect(pt, this.layout.hintCloseRect, 8)) {
+        this.dismissHints();
+        return;
+      }
+
       // Check refresh bell
-      if (this._hitTestRect(pt, this.layout.bellRect, 6)) {
+      if (this._hitTestRect(pt, this.layout.bellRect, 8)) {
         this.ringRefreshBell();
         return;
       }
@@ -965,7 +1207,7 @@ export class FamiliarInnEngine {
         this.pointer.dragging = true;
       }
       if (this.pointer.dragging) {
-        const dropPt = { x: pt.x, y: pt.y - (this.pointer.isTouch ? 24 : 0) };
+        const dropPt = { x: pt.x, y: pt.y - this._getTouchLift() };
         const s = this._findSeat(dropPt);
         this.pointer.hoverSeat = s !== -1 && this.travelers[s] ? s : -1;
       }
@@ -976,7 +1218,7 @@ export class FamiliarInnEngine {
       const famIdx = this.pointer.familiarIndex;
       const wasDragging = this.pointer.dragging;
       const pt = this._getCanvasPoint(ev);
-      const dropPt = { x: pt.x, y: pt.y - (this.pointer.isTouch ? 24 : 0) };
+      const dropPt = { x: pt.x, y: pt.y - this._getTouchLift() };
 
       try {
         this.canvas.releasePointerCapture(ev.pointerId);
@@ -991,6 +1233,10 @@ export class FamiliarInnEngine {
       this.pointer.hoverSeat = -1;
 
       if (this.state !== 'playing') return;
+
+      if (ev.type === 'pointercancel' || ev.type === 'lostpointercapture') {
+        return;
+      }
 
       if (wasDragging) {
         const seatIdx = this._findSeat(dropPt);
@@ -1009,10 +1255,13 @@ export class FamiliarInnEngine {
 
     this.canvas.addEventListener('pointerup', endDrag);
     this.canvas.addEventListener('pointercancel', endDrag);
+    this.canvas.addEventListener('lostpointercapture', endDrag);
   }
 
   _findFirstRunHintPair() {
-    if (this.state !== 'playing' || this.stageIndex !== 0 || this.served >= 2) return null;
+    if (this.hintsDismissed || this.state !== 'playing' || this.stageIndex !== 0 || this.served >= 2) {
+      return null;
+    }
     for (let s = 0; s < this.travelers.length; s++) {
       const t = this.travelers[s];
       if (!t) continue;
@@ -1050,16 +1299,26 @@ export class FamiliarInnEngine {
     ctx.restore();
   }
 
-  _drawTavernScene(ctx) {
+  _ensureBgCache() {
     const w = this.width;
     const h = this.height;
-    const { wallH, dockTop } = this.layout;
+    const { wallH, dockTop, isLandscape } = this.layout;
+    const key = `${w}x${h}@${this.dpr}|L${this.innLevel}|S${this.stageIndex}|W${wallH}|D${dockTop}|R${this.atlas.ready ? 1 : 0}`;
+    if (this._bgKey === key) return;
+    this._bgKey = key;
+
+    this._bgCanvas.width = Math.max(1, Math.floor(w * this.dpr));
+    this._bgCanvas.height = Math.max(1, Math.floor(h * this.dpr));
+    const bctx = this._bgCtx;
+    bctx.save();
+    bctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    bctx.imageSmoothingEnabled = false;
+
     const tier = this.getInnTier();
-    const stage = this.getStage();
 
     // Base cozy mahogany background
-    ctx.fillStyle = '#1a120f';
-    ctx.fillRect(0, 0, w, h);
+    bctx.fillStyle = '#1a120f';
+    bctx.fillRect(0, 0, w, h);
 
     // Tiled wooden dining hall floor
     const tileDraw = 32;
@@ -1067,65 +1326,63 @@ export class FamiliarInnEngine {
       for (let x = 0; x < w; x += tileDraw) {
         const hash = ((x / tileDraw) * 13 + (y / tileDraw) * 7) % 11;
         const tid = hash === 0 ? TILES.FLOOR_SPECKLED : hash === 4 ? TILES.FLOOR_WARM : TILES.FLOOR_PLAIN;
-        this.atlas.drawTile(ctx, tid, x, y, tileDraw, tileDraw);
+        this.atlas.drawTile(bctx, tid, x, y, tileDraw, tileDraw);
       }
     }
 
-    // Warm tavern vignette & stage ambient glow over floor
-    const floorGrad = ctx.createRadialGradient(w * 0.5, wallH + (dockTop - wallH) * 0.45, 30, w * 0.5, wallH + (dockTop - wallH) * 0.5, Math.max(w, h) * 0.72);
+    // Warm tavern vignette over floor
+    const floorGrad = bctx.createRadialGradient(
+      w * 0.5,
+      wallH + (dockTop - wallH) * 0.45,
+      30,
+      w * 0.5,
+      wallH + (dockTop - wallH) * 0.5,
+      Math.max(w, h) * 0.72,
+    );
     floorGrad.addColorStop(0, 'rgba(38, 24, 16, 0.35)');
     floorGrad.addColorStop(1, 'rgba(18, 11, 9, 0.78)');
-    ctx.fillStyle = floorGrad;
-    ctx.fillRect(0, wallH, w, dockTop - wallH);
+    bctx.fillStyle = floorGrad;
+    bctx.fillRect(0, wallH, w, dockTop - wallH);
 
     // Inn tier floor shimmer
-    ctx.fillStyle = tier.floorTint;
-    ctx.fillRect(0, wallH, w, dockTop - wallH);
+    bctx.fillStyle = tier.floorTint;
+    bctx.fillRect(0, wallH, w, dockTop - wallH);
 
     // Top stone tavern wall
-    ctx.fillStyle = tier.wallTint;
-    ctx.fillRect(0, 0, w, wallH);
-    const cols = Math.ceil(w / tileDraw);
+    bctx.fillStyle = tier.wallTint;
+    bctx.fillRect(0, 0, w, wallH);
+    const wallTile = isLandscape ? 24 : 32;
+    const cols = Math.ceil(w / wallTile);
     const midCol = Math.floor(cols / 2);
     for (let c = 0; c < cols; c++) {
-      const tx = c * tileDraw;
-      const ty = wallH - tileDraw;
+      const tx = c * wallTile;
+      const ty = wallH - wallTile;
       let tid = c % 2 === 0 ? TILES.WALL_BRICK : TILES.WALL_BRICK_ALT;
       if (c === midCol - 1) tid = TILES.DOOR_LEFT;
       else if (c === midCol) tid = TILES.DOOR_RIGHT;
       else if (this.innLevel >= 2 && (c === 1 || c === cols - 2)) tid = TILES.WALL_BANNER;
       else if (this.innLevel >= 3 && (c === midCol - 3 || c === midCol + 2)) tid = TILES.WALL_BANNER;
       else if (c === 2 || c === cols - 3) tid = TILES.WALL_WINDOW;
-      this.atlas.drawTile(ctx, tid, tx, ty, tileDraw, tileDraw);
+      this.atlas.drawTile(bctx, tid, tx, ty, wallTile, wallTile);
     }
 
     // Warm upper timber beam
-    ctx.fillStyle = '#241712';
-    ctx.fillRect(0, 0, w, Math.max(0, wallH - tileDraw));
-    ctx.fillStyle = 'rgba(245, 185, 66, 0.25)';
-    ctx.fillRect(0, wallH - 2, w, 2);
+    bctx.fillStyle = '#241712';
+    bctx.fillRect(0, 0, w, Math.max(0, wallH - wallTile));
+    bctx.fillStyle = 'rgba(245, 185, 66, 0.32)';
+    bctx.fillRect(0, wallH - 2, w, 2);
 
-    // Door arrival golden glow
-    if (this.doorGlow > 0) {
-      const dx = midCol * tileDraw;
-      const g = ctx.createRadialGradient(dx, wallH - 12, 4, dx, wallH - 12, 54);
-      g.addColorStop(0, `rgba(253, 224, 71, ${0.55 * this.doorGlow})`);
-      g.addColorStop(1, 'rgba(253, 224, 71, 0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(dx - 54, 0, 108, wallH + 30);
-    }
-
-    // Inn props flanking the tavern doorway (never overlap traveler cards!)
-    const doorLeftX = (midCol - 1) * tileDraw;
-    const doorRightX = (midCol + 1) * tileDraw;
-    const propSize = 22;
+    // Inn props flanking doorway
+    const doorLeftX = (midCol - 1) * wallTile;
+    const doorRightX = (midCol + 1) * wallTile;
+    const propSize = isLandscape ? 18 : 22;
     const propY = wallH - propSize - 2;
     if (doorLeftX >= propSize + 8) {
-      this.atlas.drawTile(ctx, TILES.BARREL, doorLeftX - propSize - 6, propY, propSize, propSize);
+      this.atlas.drawTile(bctx, TILES.BARREL, doorLeftX - propSize - 6, propY, propSize, propSize);
     }
     if (w - doorRightX >= propSize + 8) {
       this.atlas.drawTile(
-        ctx,
+        bctx,
         this.innLevel >= 3 ? TILES.CHEST_OPEN : TILES.CHEST_CLOSED,
         doorRightX + 6,
         propY,
@@ -1134,34 +1391,71 @@ export class FamiliarInnEngine {
       );
     }
     if (this.innLevel >= 2 && w >= 520) {
-      this.atlas.drawTile(ctx, TILES.SHELF, 18, propY, propSize, propSize);
-      this.atlas.drawTile(ctx, TILES.BARREL, w - 18 - propSize, propY, propSize, propSize);
+      this.atlas.drawTile(bctx, TILES.SHELF, 18, propY, propSize, propSize);
+      this.atlas.drawTile(bctx, TILES.BARREL, w - 18 - propSize, propY, propSize, propSize);
     }
 
-    // Subtle lantern glow orbs along top wall
+    // Dock timber deck backdrop (cached!)
+    const dockGrad = bctx.createLinearGradient(0, dockTop, 0, h);
+    dockGrad.addColorStop(0, '#2a1c16');
+    dockGrad.addColorStop(1, '#18100d');
+    bctx.fillStyle = dockGrad;
+    bctx.fillRect(0, dockTop, w, h - dockTop);
+    bctx.fillStyle = 'rgba(245, 185, 66, 0.45)';
+    bctx.fillRect(0, dockTop, w, 2);
+
+    bctx.restore();
+  }
+
+  _drawTavernScene(ctx) {
+    this._ensureBgCache();
+    const w = this.width;
+    const h = this.height;
+    const { wallH, isLandscape } = this.layout;
+    const stage = this.getStage();
+
+    ctx.drawImage(this._bgCanvas, 0, 0, w, h);
+
+    // Door arrival golden glow (dynamic)
+    if (this.doorGlow > 0) {
+      const wallTile = isLandscape ? 24 : 32;
+      const midCol = Math.floor(Math.ceil(w / wallTile) / 2);
+      const dx = midCol * wallTile;
+      const g = ctx.createRadialGradient(dx, wallH - 10, 4, dx, wallH - 10, 50);
+      g.addColorStop(0, `rgba(253, 224, 71, ${0.55 * this.doorGlow})`);
+      g.addColorStop(1, 'rgba(253, 224, 71, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(dx - 50, 0, 100, wallH + 26);
+    }
+
+    // Subtle animated lantern glow orbs along top wall
     const lanternCount = this.innLevel >= 3 ? 4 : 2;
-    const pulse = 0.85 + Math.sin(this.time * 3.2) * 0.15;
+    const pulse = 0.88 + Math.sin(this.time * 3.2) * 0.12;
+    const rad = (isLandscape ? 26 : 38) * pulse;
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = stage.ambientAccent;
     for (let i = 0; i < lanternCount; i++) {
       const lx = ((i + 0.5) / lanternCount) * w;
-      const ly = wallH - 8;
-      const lg = ctx.createRadialGradient(lx, ly, 2, lx, ly, 42 * pulse);
-      lg.addColorStop(0, `${stage.ambientAccent}44`);
-      lg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = lg;
+      const ly = wallH - 6;
       ctx.beginPath();
-      ctx.arc(lx, ly, 42 * pulse, 0, Math.PI * 2);
+      ctx.arc(lx, ly, rad, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
   }
 
   _drawTravelerBooths(ctx) {
     const rects = this.layout.seatRects;
-    const compact = this.width < 440;
+    const compact = this.width < 440 || this.layout.isLandscape;
+    const activeFamIdx = this.pointer.dragging ? this.pointer.familiarIndex : this.selectedFamiliarIndex;
+    const activeFam = activeFamIdx >= 0 ? this.familiars[activeFamIdx] : null;
 
     for (let i = 0; i < rects.length; i++) {
       const r = rects[i];
       const guest = this.travelers[i];
       const isHover = this.pointer.dragging && this.pointer.hoverSeat === i;
+      const preview = activeFam && guest ? this._evaluateMatch(activeFam, guest) : null;
 
       ctx.save();
       // Subtle shake on wrong drop
@@ -1171,21 +1465,28 @@ export class FamiliarInnEngine {
       }
 
       // Booth outer shadow
-      roundRectPath(ctx, r.x, r.y + 3, r.w, r.h, 12);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      roundRectPath(ctx, r.x, r.y + 3, r.w, r.h, 10);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
       ctx.fill();
 
       // Booth main panel
-      roundRectPath(ctx, r.x, r.y, r.w, r.h, 12);
-      ctx.fillStyle = guest ? 'rgba(42, 29, 24, 0.92)' : 'rgba(28, 19, 16, 0.62)';
+      roundRectPath(ctx, r.x, r.y, r.w, r.h, 10);
+      ctx.fillStyle = guest ? 'rgba(42, 29, 24, 0.94)' : 'rgba(28, 19, 16, 0.62)';
       ctx.fill();
 
-      // Booth border
+      // Booth border (with live match preview when dragging/selecting!)
       let borderCol = 'rgba(168, 128, 86, 0.35)';
       let lineW = 1.5;
-      if (isHover) {
-        borderCol = '#fde047';
+      if (isHover && preview) {
+        borderCol = preview.matchCount === 2 ? '#fde047' : preview.valid ? '#4ade80' : '#f87171';
         lineW = 3;
+      } else if (preview && preview.matchCount === 2) {
+        const glow = 0.68 + Math.sin(this.time * 7) * 0.32;
+        borderCol = `rgba(253, 224, 71, ${glow})`;
+        lineW = 2.5;
+      } else if (preview && preview.valid) {
+        borderCol = 'rgba(74, 222, 128, 0.72)';
+        lineW = 2;
       } else if (guest && guest.patience / guest.maxPatience <= 0.28) {
         const flash = 0.55 + Math.sin(this.time * 12) * 0.45;
         borderCol = `rgba(248, 113, 113, ${flash})`;
@@ -1201,69 +1502,78 @@ export class FamiliarInnEngine {
       ctx.lineWidth = lineW;
       ctx.stroke();
 
-      if (isHover) {
-        roundRectPath(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, 10);
-        ctx.fillStyle = 'rgba(253, 224, 71, 0.12)';
+      if (isHover && preview) {
+        roundRectPath(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, 8);
+        ctx.fillStyle =
+          preview.matchCount === 2
+            ? 'rgba(253, 224, 71, 0.14)'
+            : preview.valid
+              ? 'rgba(74, 222, 128, 0.12)'
+              : 'rgba(248, 113, 113, 0.14)';
         ctx.fill();
       }
 
       if (!guest) {
         // Empty seat illustration: wooden table + waiting label
-        const tSize = 30;
+        const tSize = this.layout.isLandscape ? 24 : 30;
         this.atlas.drawTile(ctx, TILES.TABLE, r.x + r.w / 2 - tSize / 2, r.y + r.h / 2 - tSize / 2 - 8, tSize, tSize);
         ctx.fillStyle = 'rgba(214, 189, 156, 0.55)';
         ctx.font = '600 12px "PingFang SC", "Microsoft YaHei", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('空席候客…', r.x + r.w / 2, r.y + r.h / 2 + 22);
+        ctx.fillText('空席候客…', r.x + r.w / 2, r.y + r.h / 2 + 20);
         ctx.restore();
         continue;
       }
 
       // Entrance slide-in scale/offset
-      const enterY = guest.enterAnim * -14;
+      const enterY = guest.enterAnim * -12;
       ctx.translate(0, enterY);
 
       const pRatio = clamp(guest.patience / guest.maxPatience, 0, 1);
-      const pad = compact ? 8 : 11;
-      const spriteSize = compact ? (r.h < 165 ? 36 : 42) : 46;
+      const pad = this.layout.isLandscape ? 7 : compact ? 8 : 11;
+      const spriteSize = this.layout.isLandscape
+        ? (r.h < 145 ? 30 : 34)
+        : compact
+          ? (r.h < 165 ? 36 : 42)
+          : 46;
 
       // Top row: Traveler sprite + Name & Trait badge
-      const bob = Math.sin(this.time * 4.2 + guest.bobSeed) * 2.2;
+      const bob = Math.sin(this.time * 4.2 + guest.bobSeed) * 2.0;
       const sx = r.x + pad;
       const sy = r.y + pad + bob;
 
       // Warm seat medallion behind sprite
       ctx.fillStyle = 'rgba(245, 185, 66, 0.12)';
       ctx.beginPath();
-      ctx.arc(sx + spriteSize / 2, r.y + pad + spriteSize / 2 + 2, spriteSize * 0.52, 0, Math.PI * 2);
+      ctx.arc(sx + spriteSize / 2, r.y + pad + spriteSize / 2 + 1, spriteSize * 0.52, 0, Math.PI * 2);
       ctx.fill();
 
       this.atlas.drawTile(ctx, guest.role.tile, sx, sy, spriteSize, spriteSize);
 
-      const textX = sx + spriteSize + 8;
+      const textX = sx + spriteSize + 7;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillStyle = '#fef3c7';
-      ctx.font = `700 ${compact ? 13 : 14}px "PingFang SC", "Microsoft YaHei", sans-serif`;
-      ctx.fillText(guest.role.name, textX, r.y + pad + 2);
+      ctx.font = `700 ${compact ? 12.5 : 14}px "PingFang SC", "Microsoft YaHei", sans-serif`;
+      ctx.fillText(guest.role.name, textX, r.y + pad + 1);
 
       // Trait tag or subtitle
-      const tagY = r.y + pad + (compact ? 21 : 23);
+      const tagY = r.y + pad + (compact ? 18 : 23);
       if (guest.trait === 'picky') {
         this._drawTag(ctx, textX, tagY, '挑剔·需全中', '#e9d5ff', 'rgba(147, 51, 234, 0.42)');
       } else if (guest.trait === 'hasty') {
         this._drawTag(ctx, textX, tagY, '急躁·高赏', '#fed7aa', 'rgba(234, 88, 12, 0.42)');
       } else {
         ctx.fillStyle = 'rgba(214, 189, 156, 0.72)';
-        ctx.font = '500 11px "PingFang SC", "Microsoft YaHei", sans-serif';
+        ctx.font = '500 10.5px "PingFang SC", "Microsoft YaHei", sans-serif';
         ctx.fillText('期待匹配灵宠', textX, tagY + 2);
       }
 
       // Request Speech Bubble (Itinerary + Preference pills)
-      const bubbleY = r.y + pad + spriteSize + (compact ? 6 : 10);
-      const barAreaH = 22;
-      const bubbleH = Math.max(44, r.y + r.h - barAreaH - 6 - bubbleY);
+      const bubbleY = r.y + pad + spriteSize + (this.layout.isLandscape ? 5 : compact ? 6 : 10);
+      const barAreaH = this.layout.isLandscape ? 18 : 22;
+      const bubbleH = Math.max(40, r.y + r.h - barAreaH - 5 - bubbleY);
       const bubbleX = r.x + pad;
       const bubbleW = r.w - pad * 2;
 
@@ -1275,7 +1585,7 @@ export class FamiliarInnEngine {
       ctx.stroke();
 
       // Two side-by-side requirement pills inside bubble
-      const innerPad = 5;
+      const innerPad = 4;
       const pillGap = 5;
       const pillW = Math.floor((bubbleW - innerPad * 2 - pillGap) / 2);
       const pillH = bubbleH - innerPad * 2;
@@ -1303,18 +1613,18 @@ export class FamiliarInnEngine {
 
       // Patience bar at bottom of booth
       const barX = r.x + pad;
-      const barY = r.y + r.h - 16;
+      const barY = r.y + r.h - (this.layout.isLandscape ? 13 : 16);
       const barW = r.w - pad * 2;
-      const barH = 9;
+      const barH = this.layout.isLandscape ? 7 : 9;
 
-      roundRectPath(ctx, barX, barY, barW, barH, 4.5);
+      roundRectPath(ctx, barX, barY, barW, barH, 4);
       ctx.fillStyle = 'rgba(15, 10, 8, 0.9)';
       ctx.fill();
 
       const fillColor =
         pRatio > 0.55 ? '#4ade80' : pRatio > 0.28 ? '#f5b942' : '#f87171';
       if (pRatio > 0.01) {
-        roundRectPath(ctx, barX, barY, Math.max(8, barW * pRatio), barH, 4.5);
+        roundRectPath(ctx, barX, barY, Math.max(8, barW * pRatio), barH, 4);
         ctx.fillStyle = fillColor;
         ctx.fill();
       }
@@ -1324,7 +1634,46 @@ export class FamiliarInnEngine {
       ctx.textBaseline = 'top';
       ctx.fillStyle = pRatio <= 0.28 ? '#fca5a5' : 'rgba(245, 224, 185, 0.72)';
       ctx.font = '700 11px "PingFang SC", "Microsoft YaHei", sans-serif';
-      ctx.fillText(`${Math.ceil(guest.patience)}s`, r.x + r.w - pad, r.y + pad + 2);
+      ctx.fillText(`${Math.ceil(guest.patience)}s`, r.x + r.w - pad, r.y + pad + 1);
+
+      // Live match preview pill badge on booth when dragging or familiar selected
+      if (preview && (isHover || preview.valid)) {
+        let pText = '';
+        let pFg = '#fef08a';
+        let pBg = 'rgba(120, 80, 12, 0.92)';
+        if (preview.matchCount === 2) {
+          pText = '★ 完美配对';
+          pFg = '#fef08a';
+          pBg = 'rgba(146, 86, 10, 0.95)';
+        } else if (preview.valid) {
+          pText = '✓ 单项可配';
+          pFg = '#bbf7d0';
+          pBg = 'rgba(20, 83, 45, 0.94)';
+        } else if (preview.pickyReject) {
+          pText = '✕ 贵族需全中';
+          pFg = '#fecaca';
+          pBg = 'rgba(127, 29, 29, 0.95)';
+        } else {
+          pText = '✕ 不符';
+          pFg = '#fecaca';
+          pBg = 'rgba(127, 29, 29, 0.95)';
+        }
+        ctx.font = '800 10.5px "PingFang SC", "Microsoft YaHei", sans-serif';
+        const bw = ctx.measureText(pText).width + 12;
+        const bh = 18;
+        const bx = r.x + r.w - pad - bw;
+        const by = bubbleY - bh / 2;
+        roundRectPath(ctx, bx, by, bw, bh, 9);
+        ctx.fillStyle = pBg;
+        ctx.fill();
+        ctx.strokeStyle = pFg;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = pFg;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(pText, bx + bw / 2, by + bh / 2 + 0.5);
+      }
 
       ctx.restore();
     }
@@ -1398,32 +1747,19 @@ export class FamiliarInnEngine {
   }
 
   _drawFamiliarDock(ctx) {
-    const { dockTop, dockLeft, maxDockW, dockRects, bellRect } = this.layout;
-    const w = this.width;
-    const h = this.height;
-    const compact = w < 440;
-
-    // Dock timber deck backdrop
-    const dockGrad = ctx.createLinearGradient(0, dockTop, 0, h);
-    dockGrad.addColorStop(0, '#2a1c16');
-    dockGrad.addColorStop(1, '#18100d');
-    ctx.fillStyle = dockGrad;
-    ctx.fillRect(0, dockTop, w, h - dockTop);
-
-    // Top golden divider line
-    ctx.fillStyle = 'rgba(245, 185, 66, 0.45)';
-    ctx.fillRect(0, dockTop, w, 2);
+    const { dockTop, dockLeft, dockRects, bellRect, isLandscape } = this.layout;
+    const compact = this.width < 440;
 
     // Dock header: Inn Upgrade bar on left + Refresh Bell on right
     const tier = this.getInnTier();
     const nextTier = this.getNextInnTier();
     const labelX = dockLeft;
-    const labelY = dockTop + 18;
+    const labelY = dockTop + (isLandscape ? 14 : 18);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#fde68a';
-    ctx.font = `700 ${compact ? 11 : 12}px "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.font = `700 ${compact || isLandscape ? 11 : 12}px "PingFang SC", "Microsoft YaHei", sans-serif`;
     const innTitle = `灵宠窝 · Lv.${tier.level} ${tier.name}`;
     ctx.fillText(innTitle, labelX, labelY);
 
@@ -1432,7 +1768,7 @@ export class FamiliarInnEngine {
     const barMaxW = bellRect.x - barX - 10;
     if (barMaxW >= 42) {
       const barW = Math.min(110, barMaxW);
-      const barY = dockTop + 14;
+      const barY = labelY - 4;
       roundRectPath(ctx, barX, barY, barW, 8, 4);
       ctx.fillStyle = 'rgba(12, 8, 6, 0.8)';
       ctx.fill();
@@ -1448,11 +1784,11 @@ export class FamiliarInnEngine {
 
     // Refresh Bell button
     const bellReady = this.bellCooldown <= 0;
-    roundRectPath(ctx, bellRect.x, bellRect.y, bellRect.w, bellRect.h, 7);
-    ctx.fillStyle = bellReady ? 'rgba(245, 185, 66, 0.22)' : 'rgba(68, 52, 44, 0.55)';
+    roundRectPath(ctx, bellRect.x, bellRect.y, bellRect.w, bellRect.h, 6);
+    ctx.fillStyle = bellReady ? 'rgba(245, 185, 66, 0.24)' : 'rgba(68, 52, 44, 0.55)';
     ctx.fill();
-    ctx.strokeStyle = bellReady ? 'rgba(245, 185, 66, 0.8)' : 'rgba(148, 130, 118, 0.35)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = bellReady ? 'rgba(245, 185, 66, 0.85)' : 'rgba(148, 130, 118, 0.35)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
     ctx.textAlign = 'center';
@@ -1487,46 +1823,67 @@ export class FamiliarInnEngine {
       }
 
       // Card body
-      roundRectPath(ctx, r.x, r.y, r.w, r.h, 10);
+      roundRectPath(ctx, r.x, r.y, r.w, r.h, 9);
       ctx.fillStyle = isSelected ? 'rgba(72, 50, 32, 0.96)' : 'rgba(46, 33, 27, 0.92)';
       ctx.fill();
 
-      ctx.strokeStyle = isSelected
-        ? '#fde047'
-        : `${fam.species.accent}66`;
+      ctx.strokeStyle = isSelected ? '#fde047' : `${fam.species.accent}66`;
       ctx.lineWidth = isSelected ? 2.5 : 1.5;
       ctx.stroke();
 
-      // Familiar sprite + species label + compact trait badges (vertically balanced)
-      const spriteSize = r.w < 74 ? 34 : 42;
-      const showName = r.h >= 122 && r.w >= 72;
-      const badgeW = r.w - 8;
-      const badgeH = 23;
-      const innerH = spriteSize + (showName ? 18 : 6) + badgeH * 2 + 5;
-      const startY = r.y + Math.max(6, Math.round((r.h - innerH) / 2));
-      const bob = Math.sin(this.time * 4.5 + fam.bobSeed) * 2;
+      const bob = Math.sin(this.time * 4.5 + fam.bobSeed) * 1.8;
 
-      this.atlas.drawTile(
-        ctx,
-        fam.species.tile,
-        r.x + r.w / 2 - spriteSize / 2,
-        startY + bob,
-        spriteSize,
-        spriteSize,
-      );
+      if (r.h < 105 && r.w >= 115) {
+        // Horizontal ergonomic card layout for landscape (e.g. 844x390)
+        const spriteSize = Math.min(40, r.h - 24);
+        const leftW = spriteSize + 14;
+        const sx = r.x + Math.round((leftW - spriteSize) / 2) + 2;
+        const sy = r.y + Math.round((r.h - spriteSize - 12) / 2) + bob;
+        this.atlas.drawTile(ctx, fam.species.tile, sx, sy, spriteSize, spriteSize);
 
-      let curY = startY + spriteSize + 4;
-      if (showName) {
         ctx.fillStyle = 'rgba(245, 224, 185, 0.78)';
-        ctx.font = '600 10px "PingFang SC", "Microsoft YaHei", sans-serif';
+        ctx.font = '600 9px "PingFang SC", "Microsoft YaHei", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        ctx.fillText(fam.species.name, r.x + r.w / 2, curY);
-        curY += 14;
-      }
+        ctx.fillText(fam.species.name, r.x + leftW / 2 + 2, r.y + r.h - 14);
 
-      this._drawFamiliarMiniBadge(ctx, r.x + 4, curY, badgeW, badgeH, fam.itinerary);
-      this._drawFamiliarMiniBadge(ctx, r.x + 4, curY + badgeH + 5, badgeW, badgeH, fam.preference);
+        const bx = r.x + leftW + 4;
+        const bw = r.w - leftW - 9;
+        const bh = Math.min(28, Math.floor((r.h - 15) / 2));
+        const by1 = r.y + Math.round((r.h - (bh * 2 + 5)) / 2);
+        this._drawFamiliarMiniBadge(ctx, bx, by1, bw, bh, fam.itinerary);
+        this._drawFamiliarMiniBadge(ctx, bx, by1 + bh + 5, bw, bh, fam.preference);
+      } else {
+        // Vertical card layout for portrait & desktop
+        const spriteSize = r.w < 74 ? 32 : 42;
+        const showName = r.h >= 122 && r.w >= 72;
+        const badgeW = r.w - 8;
+        const badgeH = r.h < 100 ? 20 : 23;
+        const innerH = spriteSize + (showName ? 18 : 5) + badgeH * 2 + 4;
+        const startY = r.y + Math.max(4, Math.round((r.h - innerH) / 2));
+
+        this.atlas.drawTile(
+          ctx,
+          fam.species.tile,
+          r.x + r.w / 2 - spriteSize / 2,
+          startY + bob,
+          spriteSize,
+          spriteSize,
+        );
+
+        let curY = startY + spriteSize + 3;
+        if (showName) {
+          ctx.fillStyle = 'rgba(245, 224, 185, 0.78)';
+          ctx.font = '600 10px "PingFang SC", "Microsoft YaHei", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText(fam.species.name, r.x + r.w / 2, curY);
+          curY += 14;
+        }
+
+        this._drawFamiliarMiniBadge(ctx, r.x + 4, curY, badgeW, badgeH, fam.itinerary);
+        this._drawFamiliarMiniBadge(ctx, r.x + 4, curY + badgeH + 4, badgeW, badgeH, fam.preference);
+      }
 
       ctx.restore();
     }
@@ -1553,31 +1910,85 @@ export class FamiliarInnEngine {
   }
 
   _drawFirstRunHint(ctx) {
-    if (this.pointer.dragging) return;
     const pair = this._findFirstRunHintPair();
-    if (!pair) return;
+    if (!pair) {
+      this.layout.hintCloseRect = null;
+      return;
+    }
+
+    // Dismissible contextual hint bar at top of hall
+    const barW = Math.min(this.width - 16, this.layout.isLandscape ? 500 : 368);
+    const barH = 28;
+    const barX = Math.round((this.width - barW) / 2);
+    const barY = this.layout.wallH + 4;
+    const closeW = 54;
+    const closeH = 22;
+    const closeRect = {
+      x: barX + barW - closeW - 4,
+      y: barY + 3,
+      w: closeW,
+      h: closeH,
+    };
+    this.layout.hintCloseRect = closeRect;
+
+    ctx.save();
+    roundRectPath(ctx, barX, barY, barW, barH, 8);
+    ctx.fillStyle = 'rgba(22, 14, 10, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    const tipText =
+      this.served === 0
+        ? '新手提示：拖动高亮灵宠到旅客（或先点灵宠再点旅客）'
+        : '太棒了！行程+喜好双项全中 = 完美连击加速升旅舍';
+    ctx.fillStyle = '#fef08a';
+    ctx.font = `700 ${this.width < 410 ? 10.5 : 11.5}px "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tipText, barX + 10, barY + barH / 2 + 0.5);
+
+    // Dismiss pill button inside hint bar
+    roundRectPath(ctx, closeRect.x, closeRect.y, closeRect.w, closeRect.h, 6);
+    ctx.fillStyle = 'rgba(72, 49, 36, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(245, 200, 118, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#fef3c7';
+    ctx.font = '700 10.5px "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('关闭 ×', closeRect.x + closeRect.w / 2, closeRect.y + closeRect.h / 2 + 0.5);
+
+    if (this.pointer.dragging) {
+      ctx.restore();
+      return;
+    }
 
     const famR = this.layout.dockRects[pair.fam];
     const seatR = this.layout.seatRects[pair.seat];
-    if (!famR || !seatR) return;
+    if (!famR || !seatR) {
+      ctx.restore();
+      return;
+    }
 
     const sx = famR.x + famR.w / 2;
-    const sy = famR.y + 12;
+    const sy = famR.y + 8;
     const ex = seatR.x + seatR.w / 2;
-    const ey = seatR.y + seatR.h - 22;
+    const ey = seatR.y + seatR.h - 18;
 
     const pulse = 0.55 + Math.sin(this.time * 5.2) * 0.45;
-    ctx.save();
 
     // Pulsing highlight rings on source familiar and target guest
-    roundRectPath(ctx, famR.x - 2, famR.y - 2, famR.w + 4, famR.h + 4, 12);
+    roundRectPath(ctx, famR.x - 2, famR.y - 2, famR.w + 4, famR.h + 4, 11);
     ctx.strokeStyle = `rgba(253, 224, 71, ${pulse})`;
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
     // Curved dashed arrow
     ctx.beginPath();
-    const ctrlX = (sx + ex) / 2 + (sx < ex ? -28 : 28);
+    const ctrlX = (sx + ex) / 2 + (sx < ex ? -26 : 26);
     const ctrlY = (sy + ey) / 2;
     ctx.moveTo(sx, sy);
     ctx.quadraticCurveTo(ctrlX, ctrlY, ex, ey);
@@ -1591,7 +2002,7 @@ export class FamiliarInnEngine {
     // Hint label mid-curve
     const mx = 0.25 * sx + 0.5 * ctrlX + 0.25 * ex;
     const my = 0.25 * sy + 0.5 * ctrlY + 0.25 * ey;
-    roundRectPath(ctx, mx - 54, my - 13, 108, 26, 13);
+    roundRectPath(ctx, mx - 54, my - 12, 108, 24, 12);
     ctx.fillStyle = 'rgba(24, 16, 12, 0.92)';
     ctx.fill();
     ctx.strokeStyle = '#fde047';
@@ -1613,7 +2024,7 @@ export class FamiliarInnEngine {
     if (!fam || !home) return;
 
     const fx = this.pointer.x;
-    const fy = this.pointer.y - (this.pointer.isTouch ? 24 : 0);
+    const fy = this.pointer.y - this._getTouchLift();
 
     ctx.save();
     // Magic golden tether arc from home slot
@@ -1621,7 +2032,7 @@ export class FamiliarInnEngine {
     ctx.moveTo(home.x + home.w / 2, home.y + home.h / 2);
     ctx.quadraticCurveTo(
       (home.x + home.w / 2 + fx) / 2,
-      Math.min(home.y, fy) - 24,
+      Math.min(home.y, fy) - 20,
       fx,
       fy,
     );
@@ -1633,65 +2044,97 @@ export class FamiliarInnEngine {
 
     // Floating card under pointer
     const cardW = 116;
-    const cardH = 88;
-    const rx = fx - cardW / 2;
-    const ry = fy - cardH / 2;
+    const cardH = 86;
+    const rx = clamp(fx - cardW / 2, 4, this.width - cardW - 4);
+    const ry = clamp(fy - cardH / 2, 4, this.height - cardH - 4);
 
-    roundRectPath(ctx, rx, ry + 8, cardW, cardH, 12);
+    roundRectPath(ctx, rx, ry + 7, cardW, cardH, 10);
     ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
     ctx.fill();
 
-    roundRectPath(ctx, rx, ry, cardW, cardH, 12);
+    roundRectPath(ctx, rx, ry, cardW, cardH, 10);
     ctx.fillStyle = 'rgba(56, 39, 30, 0.96)';
     ctx.fill();
     ctx.strokeStyle = '#fde047';
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    this.atlas.drawTile(ctx, fam.species.tile, fx - 22, ry + 6, 44, 44);
-    this._drawFamiliarMiniBadge(ctx, rx + 5, ry + 54, 51, 26, fam.itinerary);
-    this._drawFamiliarMiniBadge(ctx, rx + 60, ry + 54, 51, 26, fam.preference);
+    this.atlas.drawTile(ctx, fam.species.tile, rx + cardW / 2 - 22, ry + 5, 44, 44);
+    this._drawFamiliarMiniBadge(ctx, rx + 5, ry + 53, 51, 25, fam.itinerary);
+    this._drawFamiliarMiniBadge(ctx, rx + 60, ry + 53, 51, 25, fam.preference);
 
     ctx.restore();
   }
 
   _drawEffects(ctx) {
-    // Particles
-    for (const p of this.particles) {
-      const alpha = clamp(p.life / p.maxLife, 0, 1);
+    // Expanding shockwave rings (score / hit / levelup feedback)
+    if (this.rings.length > 0) {
       ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(Math.round(p.x - p.size / 2), Math.round(p.y - p.size / 2), Math.round(p.size), Math.round(p.size));
+      for (const r of this.rings) {
+        const alpha = clamp(r.life / r.maxLife, 0, 1);
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = 2 + alpha * 3;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Happy checkout ghost sprites
+    if (this.checkoutGhosts.length > 0) {
+      ctx.save();
+      for (const g of this.checkoutGhosts) {
+        const alpha = clamp(g.life / g.maxLife, 0, 1);
+        ctx.globalAlpha = alpha;
+        const size = g.perfect ? 34 : 28;
+        this.atlas.drawTile(ctx, g.roleTile, g.x - size - 2, g.y - size / 2, size, size);
+        this.atlas.drawTile(ctx, g.famTile, g.x + 2, g.y - size / 2, size, size);
+      }
+      ctx.restore();
+    }
+
+    // Optimized pixel particle burst (single save/restore)
+    if (this.particles.length > 0) {
+      ctx.save();
+      for (const p of this.particles) {
+        ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
+        ctx.fillStyle = p.color;
+        const sz = Math.round(p.size);
+        ctx.fillRect(Math.round(p.x - sz / 2), Math.round(p.y - sz / 2), sz, sz);
+      }
       ctx.restore();
     }
 
     // Floating score / status popups
-    for (const pop of this.popups) {
-      const alpha = clamp(pop.life / pop.maxLife, 0, 1);
+    if (this.popups.length > 0) {
       ctx.save();
-      ctx.globalAlpha = alpha;
       ctx.font = '800 14px "PingFang SC", "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 3.5;
       ctx.strokeStyle = 'rgba(18, 10, 8, 0.92)';
-      ctx.strokeText(pop.text, pop.x, pop.y);
-      ctx.fillStyle = pop.color;
-      ctx.fillText(pop.text, pop.x, pop.y);
+      for (const pop of this.popups) {
+        ctx.globalAlpha = clamp(pop.life / pop.maxLife, 0, 1);
+        const px = clamp(pop.x, 78, this.width - 78);
+        ctx.strokeText(pop.text, px, pop.y);
+        ctx.fillStyle = pop.color;
+        ctx.fillText(pop.text, px, pop.y);
+      }
       ctx.restore();
     }
 
-    // Inn Upgrade Banners
+    // Inn Upgrade & Stage Intro Banners
     for (const b of this.banners) {
       const alpha = clamp(Math.min(b.life * 2, (b.maxLife - b.life) * 5 + 0.2), 0, 1);
-      const bw = Math.min(this.width - 28, 320);
-      const bh = 54;
+      const bw = Math.min(this.width - 24, 320);
+      const bh = this.layout.isLandscape ? 46 : 54;
       const bx = (this.width - bw) / 2;
-      const by = this.layout.wallH + 14;
+      const by = this.layout.wallH + (this.layout.hintCloseRect ? 38 : 10);
       ctx.save();
       ctx.globalAlpha = alpha;
-      roundRectPath(ctx, bx, by, bw, bh, 12);
+      roundRectPath(ctx, bx, by, bw, bh, 10);
       ctx.fillStyle = 'rgba(28, 18, 13, 0.95)';
       ctx.fill();
       ctx.strokeStyle = b.color;
@@ -1701,11 +2144,41 @@ export class FamiliarInnEngine {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = b.color;
-      ctx.font = '800 15px "PingFang SC", "Microsoft YaHei", sans-serif';
-      ctx.fillText(b.title, this.width / 2, by + 20);
+      ctx.font = `800 ${this.layout.isLandscape ? 13.5 : 15}px "PingFang SC", "Microsoft YaHei", sans-serif`;
+      ctx.fillText(b.title, this.width / 2, by + bh * 0.36);
       ctx.fillStyle = '#fef3c7';
       ctx.font = '600 11px "PingFang SC", "Microsoft YaHei", sans-serif';
-      ctx.fillText(b.sub, this.width / 2, by + 39);
+      ctx.fillText(b.sub, this.width / 2, by + bh * 0.72);
+      ctx.restore();
+    }
+
+    // Hit / departure red screen edge flash
+    if (this.damageFlash > 0.01) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(239, 68, 68, ${this.damageFlash * 0.65})`;
+      ctx.lineWidth = 14;
+      ctx.strokeRect(0, 0, this.width, this.height);
+      ctx.fillStyle = `rgba(239, 68, 68, ${this.damageFlash * 0.14})`;
+      ctx.fillRect(0, 0, this.width, this.height);
+      ctx.restore();
+    }
+
+    // Perfect / level-up warm gold flash
+    if (this.celebrateFlash > 0.01) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(253, 224, 71, ${this.celebrateFlash * 0.55})`;
+      ctx.lineWidth = 10;
+      ctx.strokeRect(0, 0, this.width, this.height);
+      ctx.fillStyle = `rgba(253, 224, 71, ${this.celebrateFlash * 0.08})`;
+      ctx.fillRect(0, 0, this.width, this.height);
+      ctx.restore();
+    }
+
+    // Smooth warm tavern stage transition curtain
+    if (this.transitionAlpha > 0.01) {
+      ctx.save();
+      ctx.fillStyle = `rgba(20, 14, 12, ${this.transitionAlpha})`;
+      ctx.fillRect(0, 0, this.width, this.height);
       ctx.restore();
     }
   }

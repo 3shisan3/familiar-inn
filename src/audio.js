@@ -8,6 +8,7 @@ export class SoundManager {
     this.rawBuffers = new Map();
     this.htmlFallbacks = new Map();
     this.loaded = false;
+    this._decoding = false;
   }
 
   async preload() {
@@ -45,17 +46,28 @@ export class SoundManager {
         return;
       }
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
       this.ctx.resume().catch(() => {});
     }
     this._decodePending();
   }
 
   _decodePending() {
-    if (!this.ctx || this.rawBuffers.size === 0) return;
-    for (const [key, arr] of this.rawBuffers.entries()) {
-      if (this.buffers.has(key)) continue;
-      // Copy buffer before decodeAudioData detaches it.
+    if (!this.ctx || this.rawBuffers.size === 0 || this._decoding) return;
+    this._decoding = true;
+    const queue = Array.from(this.rawBuffers.entries());
+    this.rawBuffers.clear();
+
+    const step = (idx) => {
+      if (!this.ctx || idx >= queue.length) {
+        this._decoding = false;
+        return;
+      }
+      const [key, arr] = queue[idx];
+      if (this.buffers.has(key)) {
+        setTimeout(() => step(idx + 1), 0);
+        return;
+      }
       const copy = arr.slice(0);
       this.ctx
         .decodeAudioData(copy)
@@ -66,9 +78,18 @@ export class SoundManager {
           const fallback = new Audio(AUDIO_MANIFEST[key]);
           fallback.preload = 'auto';
           this.htmlFallbacks.set(key, fallback);
+        })
+        .finally(() => {
+          setTimeout(() => step(idx + 1), 4);
         });
+    };
+    step(0);
+  }
+
+  suspend() {
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
     }
-    this.rawBuffers.clear();
   }
 
   setMuted(nextMuted) {
@@ -83,7 +104,7 @@ export class SoundManager {
     if (!this.ctx) {
       this.unlock();
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx && (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted')) {
       this.ctx.resume().catch(() => {});
     }
 

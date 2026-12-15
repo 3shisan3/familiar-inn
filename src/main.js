@@ -6,6 +6,7 @@ import { loadSave, persistSave } from './storage.js';
 
 const el = {
   hudStage: document.getElementById('hud-stage'),
+  hudScoreBox: document.getElementById('hud-score-box'),
   hudScore: document.getElementById('hud-score'),
   hudBest: document.getElementById('hud-best'),
   hudProgressText: document.getElementById('hud-progress-text'),
@@ -28,7 +29,9 @@ const el = {
   textTitleMute: document.getElementById('text-title-mute'),
 
   overlayGuide: document.getElementById('overlay-guide'),
+  btnGuideX: document.getElementById('btn-guide-x'),
   btnGuideClose: document.getElementById('btn-guide-close'),
+  btnGuideDismissAll: document.getElementById('btn-guide-dismiss-all'),
 
   overlayPause: document.getElementById('overlay-pause'),
   pauseReason: document.getElementById('pause-reason'),
@@ -56,6 +59,22 @@ const el = {
 const save = loadSave();
 let selectedStageIndex = 0;
 let guidePausedGame = false;
+let lastActionTs = 0;
+
+function allowAction(cooldownMs = 120) {
+  const now = performance.now();
+  if (now - lastActionTs < cooldownMs) return false;
+  lastActionTs = now;
+  return true;
+}
+
+function pulseElement(node, cls) {
+  if (!node) return;
+  node.classList.remove(cls);
+  // Trigger reflow to restart CSS keyframe cleanly
+  void node.offsetWidth;
+  node.classList.add(cls);
+}
 
 const atlas = new SpriteAtlas();
 const audio = new SoundManager(save.muted);
@@ -124,6 +143,7 @@ function hideAllOverlays() {
 }
 
 function openGuide({ fromPlaying = false } = {}) {
+  if (!el.overlayGuide.classList.contains('hidden')) return;
   guidePausedGame = fromPlaying;
   if (fromPlaying && engine.state === 'playing') {
     engine.pause(false);
@@ -133,14 +153,21 @@ function openGuide({ fromPlaying = false } = {}) {
   audio.play('guide', { volume: 0.65 });
 }
 
-function closeGuide() {
+function closeGuide({ dismissInGameHints = false } = {}) {
+  if (el.overlayGuide.classList.contains('hidden')) return;
   el.overlayGuide.classList.add('hidden');
   save.tutorialSeen = true;
+  if (dismissInGameHints) {
+    save.hintsDismissed = true;
+    engine.dismissHints();
+  }
   persistSave(save);
   audio.play('click', { volume: 0.6 });
   if (guidePausedGame && engine.state === 'paused') {
     guidePausedGame = false;
     engine.resume();
+  } else {
+    guidePausedGame = false;
   }
 }
 
@@ -179,7 +206,22 @@ const engine = new FamiliarInnEngine({
   canvas: el.canvas,
   atlas,
   audio,
+  hintsDismissed: save.hintsDismissed,
   onHudChange: updateHud,
+  onDismissHints: () => {
+    save.hintsDismissed = true;
+    persistSave(save);
+  },
+  onFeedback: (ev) => {
+    if (ev.type === 'perfect' || ev.type === 'levelup') {
+      pulseElement(el.hudScoreBox, 'hud-pop');
+      pulseElement(el.hudCombo, 'hud-pop');
+    } else if (ev.type === 'score') {
+      pulseElement(el.hudScoreBox, 'hud-pop');
+    } else if (ev.type === 'hit' || ev.type === 'departure') {
+      pulseElement(el.hudStrikes, 'hud-hit-shake');
+    }
+  },
   onStatsCommit: ({ score, maxCombo, clearedStage }) => {
     let beatBest = false;
     if (score > save.bestScore) {
@@ -197,6 +239,9 @@ const engine = new FamiliarInnEngine({
     return beatBest;
   },
   onStateChange: (nextState, snap, meta) => {
+    if (nextState !== 'paused') {
+      guidePausedGame = false;
+    }
     hideAllOverlays();
     if (nextState === 'title') {
       renderStageSelector();
@@ -225,10 +270,12 @@ function toggleMute() {
   }
 }
 
-// Wire button interactions
+// Wire button interactions with rapid-click debounce on state transitions
 el.btnStartGame.addEventListener('click', () => {
+  if (!allowAction(140)) return;
   audio.unlock();
   audio.play('open', { volume: 0.72 });
+  guidePausedGame = false;
   engine.startNewGame(selectedStageIndex);
   if (!save.tutorialSeen) {
     openGuide({ fromPlaying: true });
@@ -236,6 +283,7 @@ el.btnStartGame.addEventListener('click', () => {
 });
 
 el.btnTitleGuide.addEventListener('click', () => {
+  if (!allowAction(100)) return;
   audio.unlock();
   openGuide({ fromPlaying: false });
 });
@@ -246,17 +294,37 @@ el.btnTitleMute.addEventListener('click', () => {
 });
 
 el.btnGuide.addEventListener('click', () => {
+  if (!allowAction(100)) return;
   audio.unlock();
-  if (engine.state === 'playing') {
+  if (!el.overlayGuide.classList.contains('hidden')) {
+    closeGuide();
+  } else if (engine.state === 'playing') {
     openGuide({ fromPlaying: true });
   } else if (engine.state === 'title') {
     openGuide({ fromPlaying: false });
   }
 });
 
+el.btnGuideX.addEventListener('click', () => {
+  audio.unlock();
+  closeGuide();
+});
+
 el.btnGuideClose.addEventListener('click', () => {
   audio.unlock();
   closeGuide();
+});
+
+el.btnGuideDismissAll.addEventListener('click', () => {
+  audio.unlock();
+  closeGuide({ dismissInGameHints: true });
+});
+
+el.overlayGuide.addEventListener('click', (ev) => {
+  if (ev.target === el.overlayGuide) {
+    audio.unlock();
+    closeGuide();
+  }
 });
 
 el.btnMute.addEventListener('click', () => {
@@ -265,7 +333,12 @@ el.btnMute.addEventListener('click', () => {
 });
 
 el.btnPause.addEventListener('click', () => {
+  if (!allowAction(100)) return;
   audio.unlock();
+  if (!el.overlayGuide.classList.contains('hidden')) {
+    closeGuide();
+    return;
+  }
   if (engine.state === 'playing') {
     audio.play('close', { volume: 0.6 });
     engine.pause(false);
@@ -276,50 +349,65 @@ el.btnPause.addEventListener('click', () => {
 });
 
 el.btnResume.addEventListener('click', () => {
+  if (!allowAction(120)) return;
   audio.unlock();
   audio.play('open', { volume: 0.65 });
+  guidePausedGame = false;
   engine.resume();
 });
 
 el.btnPauseRestart.addEventListener('click', () => {
+  if (!allowAction(150)) return;
   audio.unlock();
   audio.play('click', { volume: 0.65 });
+  guidePausedGame = false;
   engine.startNewGame(engine.stageIndex);
 });
 
 el.btnPauseHome.addEventListener('click', () => {
+  if (!allowAction(150)) return;
   audio.unlock();
   audio.play('close', { volume: 0.6 });
+  guidePausedGame = false;
   engine.returnToTitle();
 });
 
 el.btnResultPrimary.addEventListener('click', () => {
+  if (!allowAction(150)) return;
   audio.unlock();
   audio.play('open', { volume: 0.7 });
+  guidePausedGame = false;
   if (engine.state === 'stage_clear') {
     engine.startNextStage();
   } else if (engine.state === 'victory') {
     engine.startNewGame(0);
-  } else {
+  } else if (engine.state === 'game_over') {
     engine.startNewGame(engine.stageIndex);
   }
 });
 
 el.btnResultRetry.addEventListener('click', () => {
+  if (!allowAction(150)) return;
   audio.unlock();
   audio.play('click', { volume: 0.65 });
+  guidePausedGame = false;
   engine.startNewGame(engine.stageIndex);
 });
 
 el.btnResultHome.addEventListener('click', () => {
+  if (!allowAction(150)) return;
   audio.unlock();
   audio.play('close', { volume: 0.6 });
+  guidePausedGame = false;
   engine.returnToTitle();
 });
 
-// Keyboard shortcuts
+// Keyboard shortcuts (hybrid keyboard + mouse + touch safe)
 window.addEventListener('keydown', (ev) => {
   if (ev.repeat) return;
+  if (ev.key === ' ' || ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+    ev.preventDefault();
+  }
   if (ev.key === 'Escape' || ev.key === 'p' || ev.key === 'P') {
     if (!el.overlayGuide.classList.contains('hidden')) {
       closeGuide();
@@ -332,13 +420,20 @@ window.addEventListener('keydown', (ev) => {
     toggleMute();
   } else if ((ev.key === 'r' || ev.key === 'R') && engine.state === 'playing') {
     engine.ringRefreshBell();
+  } else if (engine.state === 'playing' && ev.key >= '1' && ev.key <= '5') {
+    engine.selectFamiliarByKey(Number(ev.key) - 1);
+  } else if (engine.state === 'playing' && (ev.key === ' ' || ev.key === 'Enter')) {
+    engine.confirmSelectedToBestSeat();
   }
 });
 
 // Auto-pause when tab becomes hidden or window loses focus
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && engine.state === 'playing') {
-    engine.pause(true);
+  if (document.hidden) {
+    audio.suspend();
+    if (engine.state === 'playing') {
+      engine.pause(true);
+    }
   }
 });
 
@@ -348,8 +443,18 @@ window.addEventListener('blur', () => {
   }
 });
 
+window.addEventListener('pagehide', () => {
+  if (engine.state === 'playing') {
+    engine.pause(true);
+  }
+});
+
 window.addEventListener('resize', () => {
   engine.resize();
+});
+
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => engine.resize(), 60);
 });
 
 // Read-only diagnostics handle for automated verification
@@ -357,6 +462,7 @@ window.__FAMILIAR_INN__ = {
   version: GAME_VERSION,
   getSnapshot: () => engine.getSnapshot(),
   getSave: () => ({ ...save }),
+  getPerfMetrics: () => engine.getPerfMetrics(),
   getAudioState: () => ({
     muted: audio.muted,
     loaded: audio.loaded,

@@ -7,15 +7,15 @@
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
-  <div class="app-shell" data-version="0.2.0">
+  <div class="app-shell" data-version="0.3.0">
     <!-- Top HUD -->
     <header class="hud-bar" id="hud-bar">
-      <div class="hud-row">
+      <div class="hud-row hud-row-top">
         <div class="hud-brand">
           <span class="hud-stage-pill" id="hud-stage">第 1 关 · 微光驿站</span>
         </div>
         <div class="hud-scores">
-          <div class="hud-metric">
+          <div class="hud-metric" id="hud-score-box">
             <span class="label">得分</span>
             <span class="value" id="hud-score">0</span>
           </div>
@@ -37,7 +37,7 @@
         </div>
       </div>
 
-      <div class="hud-row">
+      <div class="hud-row hud-row-bottom">
         <div class="hud-progress-wrap">
           <span class="hud-progress-text" id="hud-progress-text">接待 0/6</span>
           <div class="hud-progress-track">
@@ -101,15 +101,40 @@
             </div>
           </div>
 
-          <p class="version-foot">familiar-inn · v0.2.0 · 离线可玩</p>
+          <p class="version-foot">familiar-inn · v0.3.0 · 离线可玩</p>
         </div>
       </section>
 
       <!-- 15-Second Visual Guide Overlay -->
       <section class="overlay hidden" id="overlay-guide" aria-label="玩法引导">
-        <div class="fantasy-panel">
+        <div class="fantasy-panel guide-panel">
+          <button class="panel-close-btn" id="btn-guide-x" type="button" title="关闭引导" aria-label="关闭引导">
+            <img src="assets/ui/icons/cross.png" alt="关闭">
+          </button>
           <h2 class="panel-title">15 秒营业指南</h2>
           <p class="panel-subtitle">看懂行程与喜好，快速为每位旅人牵线心仪灵宠！</p>
+
+          <div class="guide-demo" aria-label="配对示例">
+            <div class="guide-demo-card">
+              <img class="pixel-art demo-sprite" src="assets/sprites/tiny-dungeon/tile_0108.png" alt="灵宠">
+              <div class="demo-tags">
+                <span class="demo-pill gold"><img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0106.png" alt="">护卫</span>
+                <span class="demo-pill warm"><img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0115.png" alt="">暖饮</span>
+              </div>
+            </div>
+            <img class="demo-arrow" src="assets/ui/icons/forward.png" alt="拖给">
+            <div class="guide-demo-card">
+              <img class="pixel-art demo-sprite" src="assets/sprites/tiny-dungeon/tile_0084.png" alt="旅客">
+              <div class="demo-tags">
+                <span class="demo-pill gold"><img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0106.png" alt="">护卫</span>
+                <span class="demo-pill warm"><img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0115.png" alt="">暖饮</span>
+              </div>
+            </div>
+            <div class="guide-demo-result">
+              <img src="assets/ui/icons/star.png" alt="">
+              <span>完美连击</span>
+            </div>
+          </div>
 
           <div class="guide-steps">
             <div class="guide-step">
@@ -129,8 +154,8 @@
                 <img class="pixel-art" src="assets/sprites/tiny-dungeon/tile_0091.png" alt="宝箱">
               </div>
               <div class="guide-copy">
-                <h3>2. 拖动灵宠配对，连击升旅舍</h3>
-                <p>从灵宠窝<strong>拖动</strong>（或点选）匹配灵宠给旅客。双项全中触发<strong>完美连击</strong>，快速升级旅舍赢取倍率！</p>
+                <h3>2. 拖动或点选配对，连击升旅舍</h3>
+                <p>拖动灵宠到旅客（或先点灵宠再点旅客，键盘 1-5/R 可辅操）。双项全中触发<strong>完美连击</strong>升级旅舍！</p>
               </div>
             </div>
 
@@ -141,16 +166,22 @@
               </div>
               <div class="guide-copy">
                 <h3>3. 守住耐心，活用摇铃换宠</h3>
-                <p>耐心条见底会离店，<strong>累计 3 位离店即失败</strong>。高关会出现<strong>急躁旅人</strong>与只认全中的<strong>挑剔贵族</strong>。</p>
+                <p>耐心耗尽会离店，<strong>累计 3 位离店即失败</strong>。高关会出现<strong>急躁旅人</strong>与只认全中的<strong>挑剔贵族</strong>。</p>
               </div>
             </div>
           </div>
 
           <div class="btn-stack">
-            <button class="btn btn-primary" id="btn-guide-close" type="button">
-              <img src="assets/ui/icons/checkmark.png" alt="">
-              明白了，开始配对
-            </button>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btn-guide-close" type="button">
+                <img src="assets/ui/icons/checkmark.png" alt="">
+                明白了，开始配对
+              </button>
+              <button class="btn btn-secondary btn-compact" id="btn-guide-dismiss-all" type="button">
+                <img src="assets/ui/icons/cross.png" alt="">
+                关闭提示
+              </button>
+            </div>
           </div>
         </div>
       </section>
