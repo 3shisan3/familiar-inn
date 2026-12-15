@@ -3,11 +3,11 @@
   "name": "灵宠旅舍",
   "phase": "P0",
   "milestone": "项目初始化",
-  "repo": "",
-  "url": "",
-  "deploy_status": "local",
+  "repo": "https://github.com/3shisan3/familiar-inn",
+  "url": "https://3shisan3.github.io/familiar-inn/",
+  "deploy_status": "live",
   "next_step": "P0 可玩骨架",
   "blocked": false,
   "blocked_reason": "",
-  "updated_at": "2026-12-15"
+  "updated_at": "2026-12-15T12:41:39+08:00"
 }
