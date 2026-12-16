@@ -14,10 +14,10 @@
 
 ## 通用验收（每班都跑，不计入阶段内容）
 
-- [x] 本地可玩：按 `README.md` 的命令启动，能完成该阶段核心操作（P2 全流程实测通过）
-- [x] 390×844 竖屏与 844×390 横屏触屏可操作，无横向溢出（`390=390`、`844=844`，双端真实触屏拖动/点选均完整通关一局，横屏 4 席位+5 灵宠无裁切）
-- [x] 0 console error / 0 pageerror（Playwright 实测 `console_errors=0`, `page_errors=0`, `external_reqs=0`, `failed_reqs=0`）
-- [x] 已 push，`https://3shisan3.github.io/familiar-inn/?v=<ts>` 返回 200 且是新内容（`v0.3.0`、`sha256:68b27876d67d`、核心脚本与样式均 200）
+- [x] 本地可玩：按 `README.md` 的命令（`python -m http.server 8017 --bind 127.0.0.1`）启动，完整通关并复测营业评鉴/最佳拍档/重开/旧存档兼容（P3 v1.0.0 实测通过）
+- [x] 390×844 竖屏与 844×390 横屏触屏可操作，无横向溢出（`390=390`、`844=844`，本地与线上双端触屏均完整通关一局）
+- [x] 0 console error / 0 pageerror（本地与线上 Playwright 实测 `console_errors=0`, `page_errors=0`, `external_reqs=0`, `failed_reqs=0`）
+- [x] 已 push，`https://3shisan3.github.io/familiar-inn/?v=<ts>` 返回 200 且是新内容（`v1.0.0`、`sha256:9dbc06de7cda` 与本地一致，核心脚本样式均 200）
 
 ## P0 可玩骨架（一班内完成）
 
@@ -53,8 +53,8 @@
 
 | # | 交付物 | 验收标准 | 状态 |
 | --- | --- | --- | --- |
-| 1 | README（玩法/操作/构建/许可） | 新人照文档能本地跑起来 | 待做 |
-| 2 | 版本号与 `status.json` 一致 | 页面可见版本号，与 status 对齐 | 待做 |
-| 3 | 宣传素材（≥2 张截图 + 一句话卖点） | 存放路径写进 README，可直接用于发布 | 待做 |
-| 4 | 线上最终回归 | Pages 200，完整跑一局，移动端与桌面端各一次 | 待做 |
-| 5 | 归档 | `phase=done`、`deploy_status=ok`、日志 entry 改 `live` | 待做 |
+| 1 | README（玩法/操作/构建/许可） | 新人照文档能本地跑起来（`README.md` 写明玩法、键鼠触屏操作、`python -m http.server 8017` 无构建运行步骤及 MIT/CC0 许可，照做实测 200 可玩；`LICENSES.md` 逐文件核查 67/67 通过） | 已完成 |
+| 2 | 版本号与 `status.json` 一致 | 页面可见版本号，与 status 对齐（正式版 `v1.0.0` 实装于标题/暂停/结算页、`data-version`、`meta`、`GAME_VERSION` 与 `status.json` 同步；新增营业评鉴 S/A/B/C、本局最佳拍档像素卡、特色评语、进阶目标、关卡评级持久化与重开横幅反馈） | 已完成 |
+| 3 | 宣传素材（≥2 张截图 + 一句话卖点） | 路径写进 README，可直接用于发布（`docs/screenshot-desktop.png`、`docs/screenshot-mobile.png`、`docs/screenshot-result.png` 实机像素截图 + README 顶部一句话卖点） | 已完成 |
+| 4 | 线上最终回归 | Pages 200，移动端与桌面端各完整跑一局（`https://3shisan3.github.io/familiar-inn/?v=1797396749` 200、`sha256:9dbc06de7cda`，线上桌面 1280×720、竖屏 390×844、横屏 844×390 各完整打完一局，0 溢出、0 报错、0 外链，证据见 `docs/verify/p3_online_*.png` 与 `p3_online_report.json`） | 已完成 |
+| 5 | 归档 | `phase=done`、`deploy_status=ok`、日志 entry 改 `live`（终局量测命中 0.0 第 3 条保留 B 轨，已按 10.2 进入 30 天维护期） | 已完成 |

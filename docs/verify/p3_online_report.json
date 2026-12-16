@@ -1,0 +1,99 @@
+{
+  "url": "https://3shisan3.github.io/familiar-inn/?v=1797396749",
+  "http_status": 200,
+  "html_bytes": 13928,
+  "html_sha256_12": "9dbc06de7cda",
+  "local_sha256_12": "9dbc06de7cda",
+  "sha_match": true,
+  "core_statuses": {
+    "styles/main.css": 200,
+    "src/main.js": 200,
+    "src/config.js": 200,
+    "src/engine.js": 200
+  },
+  "checks": {
+    "online_desktop": {
+      "version": {
+        "jsVersion": "1.0.0",
+        "dataVersion": "1.0.0",
+        "footer": "familiar-inn · v1.0.0 · 离线可玩"
+      },
+      "finalState": "stage_clear",
+      "served": 6,
+      "score": 1881,
+      "gradeText": "S 级 · 金牌灵宠掌柜",
+      "pairing": "银尾雪貂 × 博物长老（护卫+草露·完美 · x6）",
+      "overflow": {
+        "docScrollW": 1280,
+        "docClientW": 1280,
+        "bodyScrollW": 1280,
+        "bodyClientW": 1280,
+        "overflow": false
+      },
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalReqs": [],
+      "failedReqs": []
+    },
+    "online_mobile_portrait": {
+      "finalState": "stage_clear",
+      "served": 6,
+      "score": 1881,
+      "grade": "S",
+      "overflows": {
+        "title": {
+          "docScrollW": 390,
+          "docClientW": 390,
+          "bodyScrollW": 390,
+          "bodyClientW": 390,
+          "overflow": false
+        },
+        "guide": {
+          "docScrollW": 390,
+          "docClientW": 390,
+          "bodyScrollW": 390,
+          "bodyClientW": 390,
+          "overflow": false
+        },
+        "result": {
+          "docScrollW": 390,
+          "docClientW": 390,
+          "bodyScrollW": 390,
+          "bodyClientW": 390,
+          "overflow": false
+        }
+      },
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalReqs": [],
+      "failedReqs": []
+    },
+    "online_mobile_landscape": {
+      "finalState": "stage_clear",
+      "served": 6,
+      "score": 1881,
+      "grade": "S",
+      "isLandscape": true,
+      "overflows": {
+        "title": {
+          "docScrollW": 844,
+          "docClientW": 844,
+          "bodyScrollW": 844,
+          "bodyClientW": 844,
+          "overflow": false
+        },
+        "result": {
+          "docScrollW": 844,
+          "docClientW": 844,
+          "bodyScrollW": 844,
+          "bodyClientW": 844,
+          "overflow": false
+        }
+      },
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalReqs": [],
+      "failedReqs": []
+    }
+  }
+}

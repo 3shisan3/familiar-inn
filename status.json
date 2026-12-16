@@ -1,15 +1,19 @@
 {
   "id": "familiar-inn",
   "name": "灵宠旅舍",
-  "phase": "P3",
-  "milestone": "完成 P2 #1–5 打磨与移动端（v0.3.0，已验证游戏提交 3eb7c1e，390×844 与 844×390 触屏通关、60.1fps/0 长任务、0 报错、Pages 200 生效）",
+  "phase": "done",
+  "milestone": "完成 P3 #1–5 发布与推广（v1.0.0，内容提交 57fd055）：新增营业评鉴 S/A/B/C 与本局最佳拍档像素卡、完整 README 与 3 张实机截图，线上桌面/390×844/844×390 均完整通关、0 溢出、0 报错、0 外链，Pages 200（sha256:9dbc06de7cda），终局素材 460.9KB 命中 0.0 第 3 条留 B 轨并进入 10.2 维护期",
   "repo": "https://github.com/3shisan3/familiar-inn",
   "url": "https://3shisan3.github.io/familiar-inn/",
   "deploy_status": "ok",
-  "next_step": "P3 #1 README（玩法/操作/构建/许可）",
+  "next_step": "进入 10.2 维护期（30 天一轮，2027-01-15 复检；无外部反馈或健康巡检异常则不动）",
   "blocked": false,
   "blocked_reason": "",
-  "updated_at": "2026-12-16T02:56:00+08:00",
-  "version": "0.3.0",
-  "verified_commit": "3eb7c1e"
+  "updated_at": "2026-12-16T12:53:30+08:00",
+  "version": "1.0.0",
+  "verified_commit": "57fd055",
+  "maintenance": {
+    "last_check": "2026-12-16",
+    "next_review": "2027-01-15"
+  }
 }
