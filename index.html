@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="app-version" content="1.0.0">
   <title>灵宠旅舍 · Familiar Inn</title>
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
-  <div class="app-shell" data-version="0.3.0">
+  <div class="app-shell" data-version="1.0.0">
     <!-- Top HUD -->
     <header class="hud-bar" id="hud-bar">
       <div class="hud-row hud-row-top">
@@ -101,7 +102,7 @@
             </div>
           </div>
 
-          <p class="version-foot">familiar-inn · v0.3.0 · 离线可玩</p>
+          <p class="version-foot" id="version-foot">familiar-inn · v1.0.0 · 离线可玩</p>
         </div>
       </section>
 
@@ -209,14 +210,20 @@
               </button>
             </div>
           </div>
+
+          <p class="version-foot" id="pause-version-foot">familiar-inn · v1.0.0</p>
         </div>
       </section>
 
       <!-- Result Overlay (Stage Clear / Victory / Game Over) -->
       <section class="overlay hidden" id="overlay-result" aria-label="结算界面">
-        <div class="fantasy-panel">
-          <div>
+        <div class="fantasy-panel result-panel">
+          <div class="result-badges">
             <span class="result-badge win" id="result-badge">通关成功</span>
+            <span class="result-grade-pill grade-S hidden" id="result-grade-pill">
+              <img src="assets/ui/icons/star.png" alt="">
+              <span id="result-grade-text">S 级 · 金牌灵宠掌柜</span>
+            </span>
             <span class="result-badge record hidden" id="result-record-badge">新纪录!</span>
           </div>
           <h2 class="panel-title" id="result-title">微光驿站 · 圆满打烊</h2>
@@ -241,6 +248,24 @@
             </div>
           </div>
 
+          <div class="result-highlight" id="result-highlight">
+            <div class="best-pairing-row" id="result-best-pairing">
+              <div class="pairing-sprites">
+                <img class="pixel-art" id="pairing-fam-img" src="assets/sprites/tiny-dungeon/tile_0108.png" alt="灵宠">
+                <img class="pixel-art" id="pairing-role-img" src="assets/sprites/tiny-dungeon/tile_0084.png" alt="旅客">
+              </div>
+              <div class="pairing-copy">
+                <div class="pairing-kicker">本局最佳拍档</div>
+                <div class="pairing-main" id="pairing-summary">暂无配对记录</div>
+              </div>
+              <span class="pairing-score" id="pairing-score">+0</span>
+            </div>
+            <div class="result-goal-row">
+              <img id="result-goal-icon" src="assets/ui/icons/star.png" alt="">
+              <span id="result-next-goal">进阶目标：冲击 0 离店 S 级金牌徽章！</span>
+            </div>
+          </div>
+
           <div class="btn-stack">
             <button class="btn btn-primary" id="btn-result-primary" type="button">
               <img src="assets/ui/icons/fastForward.png" alt="">
@@ -257,6 +282,8 @@
               </button>
             </div>
           </div>
+
+          <p class="version-foot" id="result-version-foot">familiar-inn · v1.0.0</p>
         </div>
       </section>
     </main>

@@ -1,4 +1,5 @@
 import {
+  evaluateInnPerformance,
   FAMILIAR_SPECIES,
   INN_LEVELS,
   ITINERARIES,
@@ -69,9 +70,17 @@ export class FamiliarInnEngine {
     this.served = 0;
     this.totalServed = 0;
     this.perfectCount = 0;
+    this.stagePerfectCount = 0;
     this.departures = 0;
     this.combo = 0;
     this.maxCombo = 0;
+    this.stageMaxCombo = 0;
+    this.stageMistakes = 0;
+    this.stageBellUses = 0;
+    this.stageElapsed = 0;
+    this.bestPairing = null;
+    this.runBestPairing = null;
+    this.lastSettlement = null;
     this.innExp = 0;
     this.innLevel = 1;
     this.isNewRecord = false;
@@ -321,20 +330,28 @@ export class FamiliarInnEngine {
     };
   }
 
-  startNewGame(stageIndex = 0) {
+  startNewGame(stageIndex = 0, { isRestart = false } = {}) {
     this.stageIndex = clamp(stageIndex, 0, STAGES.length - 1);
     this.score = 0;
     this.stageScore = 0;
     this.totalServed = 0;
     this.perfectCount = 0;
+    this.stagePerfectCount = 0;
     this.departures = 0;
     this.combo = 0;
     this.maxCombo = 0;
+    this.stageMaxCombo = 0;
+    this.stageMistakes = 0;
+    this.stageBellUses = 0;
+    this.stageElapsed = 0;
+    this.bestPairing = null;
+    this.runBestPairing = null;
+    this.lastSettlement = null;
     this.innExp = 0;
     this.innLevel = 1;
     this.isNewRecord = false;
     this.runTime = 0;
-    this._setupStage(this.stageIndex);
+    this._setupStage(this.stageIndex, { isRestart });
     this._setState('playing');
   }
 
@@ -351,9 +368,16 @@ export class FamiliarInnEngine {
     this._setState('playing');
   }
 
-  _setupStage(idx) {
+  _setupStage(idx, { isRestart = false } = {}) {
     const stage = STAGES[idx];
     this.served = 0;
+    this.stagePerfectCount = 0;
+    this.stageMaxCombo = 0;
+    this.stageMistakes = 0;
+    this.stageBellUses = 0;
+    this.stageElapsed = 0;
+    this.bestPairing = null;
+    this.lastSettlement = null;
     this.bellCooldown = 0;
     this.spawnTimer = 0.25;
     this.shakeTime = 0;
@@ -384,7 +408,17 @@ export class FamiliarInnEngine {
       this.familiars[i] = this._createFamiliar(i === 0);
     }
     this._ensureFairMatch();
-    this._addBanner(`第 ${stage.id} 关 · ${stage.name}`, stage.subtitle, stage.ambientAccent, 1.45);
+    if (isRestart) {
+      this._addBanner(
+        `重新开张 · 第 ${stage.id} 关 ${stage.name}`,
+        '状态已归零，全新客流就位！',
+        '#fde047',
+        1.55,
+      );
+      this._spawnRing(this.width * 0.5, this.layout.wallH + 34, '#fde047', 76);
+    } else {
+      this._addBanner(`第 ${stage.id} 关 · ${stage.name}`, stage.subtitle, stage.ambientAccent, 1.45);
+    }
     this._emitHud(true);
   }
 
@@ -477,6 +511,7 @@ export class FamiliarInnEngine {
     }
     const stage = this.getStage();
     this.bellCooldown = stage.bellCooldown;
+    this.stageBellUses += 1;
     this.selectedFamiliarIndex = -1;
     for (let i = 0; i < this.familiars.length; i++) {
       this.familiars[i] = this._createFamiliar(false);
@@ -637,6 +672,7 @@ export class FamiliarInnEngine {
 
     // Picky noble only accepts perfect dual match
     if (guest.trait === 'picky' && matchCount === 1) {
+      this.stageMistakes += 1;
       guest.shakeTimer = 0.45;
       guest.patience = Math.max(0.5, guest.patience - guest.maxPatience * 0.12);
       this.shakeTime = 0.22;
@@ -652,6 +688,7 @@ export class FamiliarInnEngine {
     }
 
     if (matchCount === 0) {
+      this.stageMistakes += 1;
       guest.shakeTimer = 0.45;
       guest.patience = Math.max(0.4, guest.patience - guest.maxPatience * 0.18);
       this.combo = 0;
@@ -669,14 +706,17 @@ export class FamiliarInnEngine {
 
     const tier = this.getInnTier();
     const traitBonus = guest.trait === 'picky' ? 1.6 : guest.trait === 'hasty' ? 1.5 : 1.0;
+    let gained = 0;
 
     if (matchCount === 2) {
       // Perfect Match!
       this.combo += 1;
       if (this.combo > this.maxCombo) this.maxCombo = this.combo;
+      if (this.combo > this.stageMaxCombo) this.stageMaxCombo = this.combo;
       this.perfectCount += 1;
+      this.stagePerfectCount += 1;
       const comboMult = 1 + Math.min(this.combo - 1, 8) * 0.2;
-      const gained = Math.round(150 * comboMult * tier.scoreMult * traitBonus);
+      gained = Math.round(150 * comboMult * tier.scoreMult * traitBonus);
       this.score += gained;
       this.stageScore += gained;
       this.celebrateFlash = Math.max(this.celebrateFlash, 0.42);
@@ -712,7 +752,7 @@ export class FamiliarInnEngine {
       // Partial Match (1 of 2)
       const keepCombo = this.innLevel >= 4;
       if (!keepCombo) this.combo = 0;
-      const gained = Math.round(65 * tier.scoreMult * traitBonus);
+      gained = Math.round(65 * tier.scoreMult * traitBonus);
       this.score += gained;
       this.stageScore += gained;
       this._gainInnExp(1);
@@ -723,6 +763,31 @@ export class FamiliarInnEngine {
       this._spawnRing(cx, cy, '#4ade80', 54);
       this._spawnCheckoutGhost(cx, cy, guest.role.tile, fam.species.tile, false);
       if (this.onFeedback) this.onFeedback({ type: 'score', combo: this.combo, gained });
+    }
+
+    const pairing = {
+      speciesName: fam.species.name,
+      speciesTile: fam.species.tile,
+      roleName: guest.role.name,
+      roleTile: guest.role.tile,
+      itineraryName: fam.itinerary.name,
+      itineraryTile: fam.itinerary.tile,
+      preferenceName: fam.preference.name,
+      preferenceTile: fam.preference.tile,
+      gained,
+      combo: this.combo,
+      perfect: matchCount === 2,
+      trait: guest.trait,
+    };
+    const isBetterPairing = (curr, cand) =>
+      !curr ||
+      cand.gained > curr.gained ||
+      (cand.gained === curr.gained && cand.perfect && !curr.perfect);
+    if (isBetterPairing(this.bestPairing, pairing)) {
+      this.bestPairing = pairing;
+    }
+    if (isBetterPairing(this.runBestPairing, pairing)) {
+      this.runBestPairing = pairing;
     }
 
     // Complete guest checkout & replace familiar
@@ -778,6 +843,32 @@ export class FamiliarInnEngine {
     }
   }
 
+  _buildSettlement(endState) {
+    const stage = this.getStage();
+    const evalRes = evaluateInnPerformance({
+      state: endState,
+      stageId: stage.id,
+      served: this.served,
+      targetServed: stage.targetServed,
+      stagePerfectCount: this.stagePerfectCount,
+      departures: this.departures,
+      stageMistakes: this.stageMistakes,
+      stageBellUses: this.stageBellUses,
+      maxCombo: this.stageMaxCombo || this.maxCombo,
+      innLevel: this.innLevel,
+      score: this.score,
+    });
+    const highlightPairing =
+      endState === 'victory' ? this.runBestPairing || this.bestPairing : this.bestPairing;
+    return {
+      ...evalRes,
+      stagePerfectCount: this.stagePerfectCount,
+      stageMistakes: this.stageMistakes,
+      stageElapsed: Math.round(this.stageElapsed),
+      bestPairing: highlightPairing ? { ...highlightPairing } : null,
+    };
+  }
+
   _completeStage() {
     const stage = this.getStage();
     const clearBonus = 200 * stage.id;
@@ -785,11 +876,16 @@ export class FamiliarInnEngine {
     this.stageScore += clearBonus;
     this._clearInteraction();
 
+    const endState = this.stageIndex + 1 >= STAGES.length ? 'victory' : 'stage_clear';
+    this.lastSettlement = this._buildSettlement(endState);
+
     if (this.onStatsCommit) {
       const beat = this.onStatsCommit({
         score: this.score,
         maxCombo: this.maxCombo,
         clearedStage: stage.id,
+        stageId: stage.id,
+        stageGrade: this.lastSettlement.grade,
       });
       if (beat) this.isNewRecord = true;
     }
@@ -798,11 +894,7 @@ export class FamiliarInnEngine {
     this.audio.play('open', { volume: 0.75 });
     this._spawnBurst(this.width * 0.5, this.height * 0.35, '#fde047', 32);
 
-    if (this.stageIndex + 1 >= STAGES.length) {
-      this._setState('victory');
-    } else {
-      this._setState('stage_clear');
-    }
+    this._setState(endState);
   }
 
   _handleDeparture(seatIndex) {
@@ -826,6 +918,7 @@ export class FamiliarInnEngine {
 
     if (this.departures >= MAX_DEPARTURES) {
       this._clearInteraction();
+      this.lastSettlement = this._buildSettlement('game_over');
       if (this.onStatsCommit) {
         const beat = this.onStatsCommit({
           score: this.score,
@@ -978,6 +1071,7 @@ export class FamiliarInnEngine {
     if (this.state !== 'playing') return;
 
     this.runTime += dt;
+    this.stageElapsed += dt;
     if (this.bellCooldown > 0) {
       this.bellCooldown = Math.max(0, this.bellCooldown - dt);
     }
@@ -1067,6 +1161,10 @@ export class FamiliarInnEngine {
       innNextExp: nextTier ? nextTier.needExp : tier.needExp,
       isNewRecord: this.isNewRecord,
       runTime: this.runTime,
+      stagePerfectCount: this.stagePerfectCount,
+      stageMistakes: this.stageMistakes,
+      bestPairing: this.bestPairing ? { ...this.bestPairing } : null,
+      settlement: this.lastSettlement ? { ...this.lastSettlement } : null,
       activeTravelers: this.travelers.map((t, seat) =>
         t
           ? {

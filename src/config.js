@@ -1,5 +1,89 @@
-export const GAME_VERSION = '0.3.0';
+export const GAME_VERSION = '1.0.0';
 export const MAX_DEPARTURES = 3;
+
+export const GRADE_RANK = { S: 4, A: 3, B: 2, C: 1 };
+
+export function evaluateInnPerformance({
+  state,
+  stageId,
+  served,
+  targetServed,
+  stagePerfectCount,
+  departures,
+  stageMistakes,
+  stageBellUses,
+  maxCombo,
+  innLevel,
+  score,
+}) {
+  const safeServed = Math.max(1, served);
+  const perfectRate = served > 0 ? stagePerfectCount / safeServed : 0;
+
+  if (state === 'game_over') {
+    let commentary = '三位旅人因久候遗憾离店，先照看耐心条泛红的席位，节奏会立刻稳下来。';
+    if (served === 0) {
+      commentary = '柜台尚未迎来首单配对，拖动底部灵宠到匹配的旅客身上即可完成接待。';
+    } else if (stageMistakes >= 3) {
+      commentary = '数次错配消耗了宝贵耐心，拖拽时留意席位上方的实时匹配预览徽标！';
+    } else if (stageBellUses === 0) {
+      commentary = '陷入僵局时别硬等，及时摇铃换宠（R）往往能立刻刷新完美拍档。';
+    }
+    const nextGoal =
+      stageBellUses === 0 && served > 0
+        ? `进阶目标：缺匹配灵宠时摇铃换宠（R），守住第 ${stageId} 关！`
+        : `进阶目标：优先照看红条与急躁旅人，冲击接待 ${targetServed} 位通关！`;
+    return {
+      grade: null,
+      gradeTitle: '营业复盘',
+      perfectRate: Math.round(perfectRate * 100),
+      commentary,
+      nextGoal,
+    };
+  }
+
+  let grade = 'C';
+  let gradeTitle = '惊险打烊掌柜';
+  if (departures === 0 && perfectRate >= 0.75) {
+    grade = 'S';
+    gradeTitle = '金牌灵宠掌柜';
+  } else if (departures <= 1 && perfectRate >= 0.5) {
+    grade = 'A';
+    gradeTitle = '星辉口碑旅舍';
+  } else if (departures <= 2) {
+    grade = 'B';
+    gradeTitle = '暖灯稳健驿站';
+  }
+
+  let commentary;
+  if (grade === 'S' && stageMistakes === 0 && innLevel >= 3) {
+    commentary = '零失误零离店！旅人们把你的星辉旅舍口耳相传，写进了大陆游记。';
+  } else if (grade === 'S') {
+    commentary = '零离店且精准牵线，暖灯招牌已成为这条旅路上口碑最佳的灵宠港湾！';
+  } else if (grade === 'A') {
+    commentary = '接待井然有序、好评连连，再多攒几记双项完美配对即可摘下 S 级徽章！';
+  } else if (grade === 'B') {
+    commentary = '客流高峰下稳住柜台！善用连击倍率与旅舍升级可让后程更加游刃有余。';
+  } else {
+    commentary = '惊险守住打烊钟声！下局优先安抚耐心见底的旅客，稳步积累完美连击。';
+  }
+
+  let nextGoal;
+  if (grade !== 'S') {
+    nextGoal = '进阶目标：本关 0 离店且完美配对率 ≥ 75%，解锁 S 级金牌徽章！';
+  } else if (state === 'stage_clear') {
+    nextGoal = `进阶目标：携 Lv.${innLevel} 旅舍挑战第 ${stageId + 1} 关，冲击 x${Math.max(3, maxCombo + 1)} 连击！`;
+  } else {
+    nextGoal = `进阶目标：刷新历史高分（本局 ${score}），冲击全关零失误 S 级制霸！`;
+  }
+
+  return {
+    grade,
+    gradeTitle,
+    perfectRate: Math.round(perfectRate * 100),
+    commentary,
+    nextGoal,
+  };
+}
 export const TILE_SIZE = 16;
 export const TILEMAP_COLS = 12;
 

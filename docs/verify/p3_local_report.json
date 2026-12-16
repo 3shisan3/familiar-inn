@@ -1,0 +1,104 @@
+{
+  "url": "http://127.0.0.1:8017/",
+  "checks": {
+    "desktop": {
+      "version": {
+        "jsVersion": "1.0.0",
+        "dataVersion": "1.0.0",
+        "metaVersion": "1.0.0",
+        "visibleFooter": "familiar-inn · v1.0.0 · 离线可玩"
+      },
+      "legacySaveOk": true,
+      "finalState": "stage_clear",
+      "score": 4099,
+      "grade": "S",
+      "resultUI": {
+        "gradeVisible": true,
+        "gradeText": "S 级 · 金牌灵宠掌柜",
+        "desc": "零失误零离店！旅人们把你的星辉旅舍口耳相传，写进了大陆游记。",
+        "pairing": "织丝小蛛 × 锦衣贵女（探窟+暖饮·完美 · x7）",
+        "pairingScore": "+743",
+        "nextGoal": "进阶目标：携 Lv.4 旅舍挑战第 3 关，冲击 x10 连击！",
+        "resultVer": "familiar-inn · v1.0.0"
+      },
+      "retryResetOk": true,
+      "gradePersisted": "S 级",
+      "overflow": {
+        "docScrollW": 1280,
+        "docClientW": 1280,
+        "bodyScrollW": 1280,
+        "bodyClientW": 1280,
+        "overflow": false
+      },
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalReqs": [],
+      "failedReqs": []
+    },
+    "mobile_portrait": {
+      "finalState": "stage_clear",
+      "score": 1881,
+      "grade": "S",
+      "overflows": {
+        "title": {
+          "docScrollW": 390,
+          "docClientW": 390,
+          "bodyScrollW": 390,
+          "bodyClientW": 390,
+          "overflow": false
+        },
+        "guide": {
+          "docScrollW": 390,
+          "docClientW": 390,
+          "bodyScrollW": 390,
+          "bodyClientW": 390,
+          "overflow": false
+        },
+        "result": {
+          "docScrollW": 390,
+          "docClientW": 390,
+          "bodyScrollW": 390,
+          "bodyClientW": 390,
+          "overflow": false
+        },
+        "pause": {
+          "docScrollW": 390,
+          "docClientW": 390,
+          "bodyScrollW": 390,
+          "bodyClientW": 390,
+          "overflow": false
+        }
+      },
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalReqs": [],
+      "failedReqs": []
+    },
+    "mobile_landscape": {
+      "finalState": "stage_clear",
+      "score": 1881,
+      "grade": "S",
+      "isLandscape": true,
+      "overflows": {
+        "title": {
+          "docScrollW": 844,
+          "docClientW": 844,
+          "bodyScrollW": 844,
+          "bodyClientW": 844,
+          "overflow": false
+        },
+        "result": {
+          "docScrollW": 844,
+          "docClientW": 844,
+          "bodyScrollW": 844,
+          "bodyClientW": 844,
+          "overflow": false
+        }
+      },
+      "consoleErrors": [],
+      "pageErrors": [],
+      "externalReqs": [],
+      "failedReqs": []
+    }
+  }
+}

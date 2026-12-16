@@ -1,10 +1,14 @@
 import { SpriteAtlas } from './assets.js';
 import { SoundManager } from './audio.js';
-import { GAME_VERSION, STAGES } from './config.js';
+import { GAME_VERSION, GRADE_RANK, STAGES } from './config.js';
 import { FamiliarInnEngine } from './engine.js';
 import { loadSave, persistSave } from './storage.js';
 
 const el = {
+  appShell: document.querySelector('.app-shell'),
+  versionFoot: document.getElementById('version-foot'),
+  pauseVersionFoot: document.getElementById('pause-version-foot'),
+  resultVersionFoot: document.getElementById('result-version-foot'),
   hudStage: document.getElementById('hud-stage'),
   hudScoreBox: document.getElementById('hud-score-box'),
   hudScore: document.getElementById('hud-score'),
@@ -41,6 +45,8 @@ const el = {
 
   overlayResult: document.getElementById('overlay-result'),
   resultBadge: document.getElementById('result-badge'),
+  resultGradePill: document.getElementById('result-grade-pill'),
+  resultGradeText: document.getElementById('result-grade-text'),
   resultRecordBadge: document.getElementById('result-record-badge'),
   resultTitle: document.getElementById('result-title'),
   resultDesc: document.getElementById('result-desc'),
@@ -48,6 +54,13 @@ const el = {
   statBest: document.getElementById('stat-best'),
   statPerfect: document.getElementById('stat-perfect'),
   statInn: document.getElementById('stat-inn'),
+  resultBestPairing: document.getElementById('result-best-pairing'),
+  pairingFamImg: document.getElementById('pairing-fam-img'),
+  pairingRoleImg: document.getElementById('pairing-role-img'),
+  pairingSummary: document.getElementById('pairing-summary'),
+  pairingScore: document.getElementById('pairing-score'),
+  resultGoalIcon: document.getElementById('result-goal-icon'),
+  resultNextGoal: document.getElementById('result-next-goal'),
   btnResultPrimary: document.getElementById('btn-result-primary'),
   btnResultPrimaryText: document.getElementById('btn-result-primary-text'),
   btnResultRetry: document.getElementById('btn-result-retry'),
@@ -87,6 +100,17 @@ function updateMuteUI() {
   el.btnMute.classList.toggle('muted', save.muted);
 }
 
+function tileSrc(tileId) {
+  return `assets/sprites/tiny-dungeon/tile_${String(tileId).padStart(4, '0')}.png`;
+}
+
+function syncVersionUI() {
+  if (el.appShell) el.appShell.dataset.version = GAME_VERSION;
+  if (el.versionFoot) el.versionFoot.textContent = `familiar-inn · v${GAME_VERSION} · 离线可玩`;
+  if (el.pauseVersionFoot) el.pauseVersionFoot.textContent = `familiar-inn · v${GAME_VERSION}`;
+  if (el.resultVersionFoot) el.resultVersionFoot.textContent = `familiar-inn · v${GAME_VERSION}`;
+}
+
 function renderStageSelector() {
   el.stageSelector.innerHTML = '';
   STAGES.forEach((stage, idx) => {
@@ -95,10 +119,16 @@ function renderStageSelector() {
     btn.className = `stage-card${idx === selectedStageIndex ? ' selected' : ''}`;
     btn.dataset.stage = String(idx);
     const cleared = save.highestStageCleared >= stage.id;
+    const savedGrade = save.stageGrades ? save.stageGrades[String(stage.id)] : null;
+    const badgeHtml = savedGrade
+      ? `<span class="stage-badge-grade grade-${savedGrade}">${savedGrade} 级</span>`
+      : cleared
+        ? '<span class="stage-badge-clear">已通关</span>'
+        : '';
     btn.innerHTML = `
       <span class="stage-head">
         <span>第 ${stage.id} 关 · ${stage.name}</span>
-        ${cleared ? '<span class="stage-badge-clear">已通关</span>' : ''}
+        ${badgeHtml}
       </span>
       <span class="stage-desc">${stage.subtitle}</span>
     `;
@@ -173,24 +203,38 @@ function closeGuide({ dismissInGameHints = false } = {}) {
 
 function showResult(state, snap) {
   const isWin = state === 'stage_clear' || state === 'victory';
+  const settlement = snap.settlement || null;
   el.resultBadge.className = `result-badge ${isWin ? 'win' : 'lose'}`;
   el.resultBadge.textContent =
     state === 'victory' ? '全关制霸' : state === 'stage_clear' ? '关卡达成' : '营业失败';
+
+  if (isWin && settlement && settlement.grade) {
+    el.resultGradePill.className = `result-grade-pill grade-${settlement.grade}`;
+    el.resultGradeText.textContent = `${settlement.grade} 级 · ${settlement.gradeTitle}`;
+  } else {
+    el.resultGradePill.className = 'result-grade-pill hidden';
+  }
 
   el.resultRecordBadge.classList.toggle('hidden', !snap.isNewRecord || snap.score === 0);
 
   if (state === 'victory') {
     el.resultTitle.textContent = '星辉大旅舍 · 传奇开业！';
-    el.resultDesc.textContent = '四座旅舍全部达成目标，所有旅客都找到了心仪灵宠！';
+    el.resultDesc.textContent =
+      (settlement && settlement.commentary) ||
+      '四座旅舍全部达成目标，所有旅客都找到了心仪灵宠！';
     el.btnResultPrimaryText.textContent = '再开一轮挑战';
   } else if (state === 'stage_clear') {
     const nextStage = STAGES[snap.stageIndex + 1];
     el.resultTitle.textContent = `${snap.stageName} · 圆满打烊`;
-    el.resultDesc.textContent = `下一站「第 ${nextStage.id} 关 · ${nextStage.name}」：${nextStage.subtitle}`;
+    el.resultDesc.textContent =
+      (settlement && settlement.commentary) ||
+      `下一站「第 ${nextStage.id} 关 · ${nextStage.name}」：${nextStage.subtitle}`;
     el.btnResultPrimaryText.textContent = `前往第 ${nextStage.id} 关`;
   } else {
     el.resultTitle.textContent = '三位旅客遗憾离店';
-    el.resultDesc.textContent = '别气馁！优先照看耐心条泛红的旅客，善用「摇铃换宠」快速刷新组合。';
+    el.resultDesc.textContent =
+      (settlement && settlement.commentary) ||
+      '别气馁！优先照看耐心条泛红的旅客，善用「摇铃换宠」快速刷新组合。';
     el.btnResultPrimaryText.textContent = '立即重开本关';
   }
 
@@ -198,6 +242,30 @@ function showResult(state, snap) {
   el.statBest.textContent = String(save.bestScore);
   el.statPerfect.textContent = `${snap.perfectCount} / x${snap.maxCombo}`;
   el.statInn.textContent = `Lv.${snap.innLevel} ${snap.innName}`;
+
+  const bestPairing = (settlement && settlement.bestPairing) || snap.bestPairing;
+  if (bestPairing) {
+    el.pairingFamImg.src = tileSrc(bestPairing.speciesTile);
+    el.pairingFamImg.alt = bestPairing.speciesName;
+    el.pairingRoleImg.src = tileSrc(bestPairing.roleTile);
+    el.pairingRoleImg.alt = bestPairing.roleName;
+    const tag = bestPairing.perfect ? '完美' : '单项';
+    const comboText = bestPairing.combo >= 2 ? ` · x${bestPairing.combo}` : '';
+    el.pairingSummary.textContent = `${bestPairing.speciesName} × ${bestPairing.roleName}（${bestPairing.itineraryName}+${bestPairing.preferenceName}·${tag}${comboText}）`;
+    el.pairingScore.textContent = `+${bestPairing.gained}`;
+    el.pairingScore.classList.remove('hidden');
+  } else {
+    el.pairingFamImg.src = tileSrc(108);
+    el.pairingFamImg.alt = '苔藓史莱姆';
+    el.pairingRoleImg.src = tileSrc(84);
+    el.pairingRoleImg.alt = '星袍法师';
+    el.pairingSummary.textContent = '本局尚未完成配对，点选或拖动灵宠即可开始接待！';
+    el.pairingScore.classList.add('hidden');
+  }
+
+  el.resultGoalIcon.src = isWin ? 'assets/ui/icons/star.png' : 'assets/ui/icons/warning.png';
+  el.resultNextGoal.textContent =
+    (settlement && settlement.nextGoal) || '进阶目标：冲击 0 离店与更高完美连击！';
 
   el.overlayResult.classList.remove('hidden');
 }
@@ -222,7 +290,7 @@ const engine = new FamiliarInnEngine({
       pulseElement(el.hudStrikes, 'hud-hit-shake');
     }
   },
-  onStatsCommit: ({ score, maxCombo, clearedStage }) => {
+  onStatsCommit: ({ score, maxCombo, clearedStage, stageId, stageGrade }) => {
     let beatBest = false;
     if (score > save.bestScore) {
       save.bestScore = score;
@@ -233,6 +301,16 @@ const engine = new FamiliarInnEngine({
     }
     if (clearedStage > save.highestStageCleared) {
       save.highestStageCleared = clearedStage;
+    }
+    if (stageId && stageGrade && GRADE_RANK[stageGrade]) {
+      if (!save.stageGrades || typeof save.stageGrades !== 'object') {
+        save.stageGrades = {};
+      }
+      const key = String(stageId);
+      const prevRank = GRADE_RANK[save.stageGrades[key]] || 0;
+      if (GRADE_RANK[stageGrade] > prevRank) {
+        save.stageGrades[key] = stageGrade;
+      }
     }
     persistSave(save);
     updateRecordsUI();
@@ -359,9 +437,9 @@ el.btnResume.addEventListener('click', () => {
 el.btnPauseRestart.addEventListener('click', () => {
   if (!allowAction(150)) return;
   audio.unlock();
-  audio.play('click', { volume: 0.65 });
+  audio.play('latch', { volume: 0.65 });
   guidePausedGame = false;
-  engine.startNewGame(engine.stageIndex);
+  engine.startNewGame(engine.stageIndex, { isRestart: true });
 });
 
 el.btnPauseHome.addEventListener('click', () => {
@@ -380,18 +458,18 @@ el.btnResultPrimary.addEventListener('click', () => {
   if (engine.state === 'stage_clear') {
     engine.startNextStage();
   } else if (engine.state === 'victory') {
-    engine.startNewGame(0);
+    engine.startNewGame(0, { isRestart: true });
   } else if (engine.state === 'game_over') {
-    engine.startNewGame(engine.stageIndex);
+    engine.startNewGame(engine.stageIndex, { isRestart: true });
   }
 });
 
 el.btnResultRetry.addEventListener('click', () => {
   if (!allowAction(150)) return;
   audio.unlock();
-  audio.play('click', { volume: 0.65 });
+  audio.play('latch', { volume: 0.65 });
   guidePausedGame = false;
-  engine.startNewGame(engine.stageIndex);
+  engine.startNewGame(engine.stageIndex, { isRestart: true });
 });
 
 el.btnResultHome.addEventListener('click', () => {
@@ -471,6 +549,7 @@ window.__FAMILIAR_INN__ = {
 };
 
 async function boot() {
+  syncVersionUI();
   updateMuteUI();
   updateRecordsUI();
   renderStageSelector();
